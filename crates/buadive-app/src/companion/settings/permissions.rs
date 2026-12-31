@@ -4,7 +4,7 @@ use super::super::*;
 use std::process::Command;
 
 /// Matches `CFBundleIdentifier` in `scripts/Info.plist`.
-const BUNDLE_ID: &str = "com.buadive.app";
+const BUNDLE_ID: &str = "com.customdive.app";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Access {
