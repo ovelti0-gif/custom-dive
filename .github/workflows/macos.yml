@@ -1,5 +1,5 @@
 # Builds the Mac app (Apple Silicon) and puts the disk image next to the Windows installer.
-name: macOS app
+name: Mac app
 on:
   workflow_dispatch:
   push:
