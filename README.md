@@ -2,7 +2,7 @@
 
 Control your Windows PC by voice, with your own AI subscription. *(Français plus bas.)*
 
-**[Download the preview (Windows, 64 MB)](https://github.com/ovelti0-gif/custom-dive/releases/latest/download/BUA-Dive-Setup.exe)**
+**[Download the preview (Windows, 64 MB)](https://github.com/ovelti0-gif/custom-dive/raw/main/BUA-Dive-Setup.exe)**
 
 > This is an early preview. It still shows its former name, **BUA Dive**, and some texts are only in French. The first version named Custom Dive will install over it.
 
@@ -25,7 +25,7 @@ File check (SHA-256): `b6daa2089037279cf8b249552b9bb128f814558401def026dfd6cf9df
 
 Contrôle ton PC Windows à la voix, avec ton propre abonnement IA.
 
-**[Télécharger l'aperçu (Windows, 64 Mo)](https://github.com/ovelti0-gif/custom-dive/releases/latest/download/BUA-Dive-Setup.exe)**
+**[Télécharger l'aperçu (Windows, 64 Mo)](https://github.com/ovelti0-gif/custom-dive/raw/main/BUA-Dive-Setup.exe)**
 
 > C'est un premier aperçu. Il affiche encore son ancien nom, **BUA Dive**. La première version au nom de Custom Dive s'installera par-dessus.
 
