@@ -1,6 +1,6 @@
 # Custom Dive
 
-Control your Windows PC by voice, with your own AI subscription. *(Français plus bas.)*
+**Open-source voice assistant for Windows.** Speak naturally, and Custom Dive controls your apps, mouse and keyboard with the AI of your choice. *(Français plus bas.)*
 
 **[Download the preview (Windows, 64 MB)](https://github.com/ovelti0-gif/custom-dive/raw/main/BUA-Dive-Setup.exe)**
 
@@ -23,7 +23,7 @@ File check (SHA-256): `b6daa2089037279cf8b249552b9bb128f814558401def026dfd6cf9df
 
 # En français
 
-Contrôle ton PC Windows à la voix, avec ton propre abonnement IA.
+**Assistant vocal open source pour Windows.** Parle naturellement, et Custom Dive contrôle tes applis, ta souris et ton clavier avec l'IA de ton choix.
 
 **[Télécharger l'aperçu (Windows, 64 Mo)](https://github.com/ovelti0-gif/custom-dive/raw/main/BUA-Dive-Setup.exe)**
 
@@ -42,4 +42,4 @@ Contrôle ton PC Windows à la voix, avec ton propre abonnement IA.
 
 ---
 
-Based on [BUADive](https://github.com/AliSharjeell/BUADive) (MIT, © 2026 Ali Sharjeel). Licences: [LICENSE](LICENSE), [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+Licences: [LICENSE](LICENSE), [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
