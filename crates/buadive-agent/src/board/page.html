@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>TITRE</title>
+<style nonce="NONCE">
+:root{color-scheme:dark;--bg:#0a0b0f;--panel:#11131a;--raise:#171a23;--line:#ffffff12;--ink:#eceef4;--soft:#a5abbb;--dim:#7d8496;
+  font:15px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,"Noto Sans",sans-serif}
+*{box-sizing:border-box;margin:0}
+[hidden]{display:none!important}
+body{height:100vh;background:var(--bg);color:var(--ink);display:grid;grid-template-rows:auto 1fr auto;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+:focus-visible{outline:2px solid var(--c,#8fb8ff);outline-offset:2px;border-radius:8px}
+
+header{display:flex;align-items:center;gap:20px;padding:14px 22px 12px}
+h1{font:600 23px/1.2 "Segoe UI Variable Display","Segoe UI",system-ui,"Noto Sans",sans-serif;letter-spacing:-.015em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#status{color:var(--soft);white-space:nowrap;font-variant-numeric:tabular-nums}
+.dots{display:flex;gap:7px}
+.dots i{display:block;width:9px;height:9px;border-radius:50%;background:var(--c);opacity:.95}
+.dots i.busy{animation:pulse 1.1s ease-in-out infinite}
+.dots i.bad{background:none;box-shadow:inset 0 0 0 2px var(--c)}
+.gap{flex:1}
+.act{padding:6px 14px;border-radius:9px;border:1px solid var(--line);color:var(--soft);white-space:nowrap}
+.act:hover{background:var(--raise);color:var(--ink)}
+
+main{display:grid;gap:12px;padding:0 18px;min-height:0;grid-template:1fr 1fr/1fr 1fr}
+main.n2{grid-template:1fr/1fr 1fr}
+main.n3 .panel:first-child{grid-row:1/3}
+.panel{--c:#5b9dff;position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.c0{--c:#6aa6ff}.c1{--c:#b196ff}.c2{--c:#4fd39d}.c3{--c:#ffa562}
+.panel.busy{border-color:color-mix(in srgb,var(--c) 38%,transparent)}
+.head{display:flex;align-items:baseline;gap:12px;width:100%;text-align:left;padding:13px 18px 10px}
+.head:hover .title{text-decoration:underline;text-decoration-color:var(--c);text-underline-offset:5px;text-decoration-thickness:2px}
+.title{font:600 18px/1.3 "Segoe UI Variable Display","Segoe UI",system-ui,"Noto Sans",sans-serif;color:var(--c);white-space:nowrap}
+.doing{color:var(--dim);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;margin-left:auto}
+.warn{margin:0 18px 8px;padding:6px 11px;border-radius:8px;background:color-mix(in srgb,var(--c) 13%,transparent);color:color-mix(in srgb,var(--c) 70%,#fff);font-size:13px}
+.body{flex:1;min-height:0;overflow:auto;padding:0 18px 16px;scrollbar-width:thin;scrollbar-color:#ffffff24 transparent}
+.note{padding:12px 18px 14px;color:var(--soft);font-size:13px;border-top:1px solid var(--line)}
+.panel.lone .note{border:0;margin:auto;font-size:16px;text-align:center;max-width:44ch;color:var(--ink)}
+.panel.lone .body,.panel.lone .warn{display:none}
+.panel.lone .note::first-letter{text-transform:uppercase}
+.retry{display:block;margin-top:6px;font-size:13.5px;color:var(--dim)}
+
+.it{padding:10px 0 11px;border-top:1px solid var(--line)}
+.it:first-child{border-top:0;padding-top:2px}
+.it h3{font-size:15.5px;line-height:1.38;font-weight:600}
+.it p{color:#c9cedb;margin-top:2px}
+.src{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin-top:4px;font-size:13px;color:var(--dim)}
+a{color:color-mix(in srgb,var(--c) 82%,#fff);text-decoration:none}
+a:hover{text-decoration:underline}
+.who{display:flex;gap:8px;align-items:baseline;font-weight:600}
+.said{font-weight:400;font-size:13px;color:var(--dim)}
+.when{display:inline-block;margin-right:9px;padding:0 8px;border-radius:6px;background:color-mix(in srgb,var(--c) 18%,transparent);color:color-mix(in srgb,var(--c) 72%,#fff);font-size:13px;font-weight:500}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th{position:sticky;top:0;background:var(--panel);text-align:left;font-weight:500;font-size:13px;color:var(--dim);padding:4px 14px 7px 0;border-bottom:1px solid var(--line)}
+td{padding:9px 14px 9px 0;border-bottom:1px solid var(--line);vertical-align:top}
+td:first-child{font-weight:600}
+tr.from td{padding-top:1px;padding-bottom:8px;border-bottom:1px solid var(--line);font-weight:400}
+tr.from .src{margin:0}
+tr.row td{border-bottom:0;padding-bottom:0}
+.only{color:#e8b866}
+
+.wait{display:grid;gap:13px;padding-top:6px}
+.wait i{height:11px;border-radius:6px;background:linear-gradient(90deg,#ffffff0a,#ffffff17,#ffffff0a) 0/220% 100%;animation:sweep 1.5s linear infinite}
+.wait i:nth-child(3n+1){width:62%}.wait i:nth-child(3n+2){width:94%}.wait i:nth-child(3n){width:78%;margin-bottom:12px}
+
+main.big{grid-template:repeat(var(--rest),1fr)/minmax(0,2.5fr) minmax(0,1fr)}
+main.big .panel.on{grid-area:1/1/calc(var(--rest) + 1)/2}
+main.big .panel:not(.on){grid-row:auto}
+main.big .on .body{font-size:17.5px;padding:4px 30px 24px}
+main.big .on .head{padding:20px 30px 12px}
+main.big .on .title{font-size:25px}
+main.big .on .it{padding:15px 0}
+main.big .on .it h3{font-size:19px}
+main.big .on .it p{max-width:85ch}
+main.big .on .src,main.big .on th{font-size:14.5px}
+main.big .on td{padding:14px 18px 14px 0}
+main.big .on .warn{margin:0 30px 10px;font-size:14.5px}
+main.big .panel:not(.on) .body{font-size:13.5px}
+main.big .panel:not(.on) .it h3{font-size:14px}
+main.big .panel:not(.on) .it p{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+
+footer{display:flex;gap:26px;padding:10px 24px 13px;color:var(--dim);font-size:13px;white-space:nowrap;overflow:hidden}
+footer b{font-weight:500;color:var(--soft)}
+#hands{position:fixed;inset:0;pointer-events:none;z-index:5;overflow:hidden}
+.hand{position:absolute;left:0;top:0;will-change:transform;transition:opacity .5s}
+.hand svg{display:block;filter:drop-shadow(0 2px 5px #000a)}
+.hand span{position:absolute;left:15px;top:17px;background:var(--c);color:#0b0c11;font-size:12.5px;font-weight:600;line-height:1;padding:5px 9px 6px;border-radius:3px 10px 10px 10px;white-space:nowrap}
+.hand.rest{opacity:0}
+#bye{position:fixed;inset:0;z-index:9;display:grid;place-content:center;text-align:center;gap:6px;background:var(--bg);color:var(--soft);font-size:17px}
+#bye strong{color:var(--ink);font-size:24px;font-weight:600}
+@keyframes pulse{50%{opacity:.25}}
+@keyframes sweep{to{background-position:-220% 0}}
+.x{display:none}
+/* Une case seule dans sa propre fenêtre, sans navigateur autour : 960 x 540 sur un écran 1920 x 1080. */
+body.solo{display:block;background:var(--panel);height:100vh}
+.solo header,.solo footer,.solo #bye{display:none}
+.solo main{display:block;padding:0;height:100%}
+.solo .panel{height:100%;border:0;border-radius:0;background:linear-gradient(color-mix(in srgb,var(--c) 9%,var(--panel)),var(--panel) 120px)}
+.solo .panel::before{content:"";position:absolute;inset:0 0 auto;height:3px;background:var(--c);opacity:.9}
+.solo .panel.busy::before{animation:pulse 1.4s ease-in-out infinite}
+.solo .bar{display:flex;align-items:center;padding:9px 8px 0 0;cursor:grab;user-select:none}
+.solo .bar:active{cursor:grabbing}
+.solo .head{cursor:inherit;padding:6px 8px 8px 20px;align-items:center}
+.solo .head:hover .title{text-decoration:none}
+.solo .title{font-size:20px;letter-spacing:-.01em}
+.solo .x{display:block;flex:none;width:32px;height:30px;border-radius:8px;color:var(--soft);font-size:16px;line-height:1}
+.solo .x:hover{background:var(--raise);color:var(--ink)}
+.solo .body{padding:0 20px 14px}
+.solo .warn{margin:0 20px 6px;padding:4px 11px}
+.solo .it{padding:8px 0 9px}
+.solo .it:first-child{padding-top:0}
+.solo .it h3{font-size:16px;line-height:1.32}
+.solo .it p{font-size:15px;line-height:1.42;margin-top:1px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.solo .src{margin-top:2px;font-size:12.5px}
+.solo th{padding:2px 14px 5px 0;background:color-mix(in srgb,var(--c) 7%,var(--panel))}
+.solo tr.row td{padding:8px 14px 0 0;font-size:16px;line-height:1.35}
+.solo tr.from td{padding:1px 0 8px}
+.solo .panel.lone .note{font-size:17px}
+.solo.large .body{font-size:17.5px;padding:0 32px 24px}
+.solo.large .head{padding:14px 12px 14px 32px}
+.solo.large .title{font-size:27px}
+.solo.large .it{padding:14px 0}
+.solo.large .it h3{font-size:20px}
+.solo.large .it p{font-size:17.5px;max-width:85ch;display:block}
+.solo.large tr.row td{font-size:19px;padding:14px 18px 0 0}
+.solo.large tr.from td{padding:3px 0 14px}
+.solo.large .src,.solo.large th{font-size:14.5px}
+.solo.large .warn{margin:0 32px 10px}
+@media(max-width:980px){body:not(.solo){height:auto;overflow:auto}body:not(.solo) main{grid-template:none;grid-auto-rows:minmax(300px,auto)}body:not(.solo) .panel{grid-area:auto!important}body:not(.solo) #hands,body:not(.solo) footer{display:none}header{flex-wrap:wrap}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="topic">NOM</h1>
+  <div class="dots" id="dots" aria-hidden="true"></div>
+  <div id="status" role="status"></div>
+  <div class="gap"></div>
+  <button class="act" id="grid" hidden>Vue en 4</button>
+  <button class="act" id="stop" hidden>Arrêter (Échap)</button>
+  <button class="act" id="close">Fermer</button>
+</header>
+<main id="main"></main>
+<footer id="hints"></footer>
+<div id="hands" aria-hidden="true"></div>
+<div id="bye" hidden><strong>Tableau fermé</strong>Tu peux fermer cet onglet.</div>
+<script nonce="NONCE">
+"use strict";
+// Tout le texte passe par textContent : rien de ce qui vient du web n'est lu comme du HTML.
+const $ = id => document.getElementById(id), NAMES = ["Azur", "Iris", "Jade", "Ambre"];
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const calm = matchMedia("(prefers-reduced-motion:reduce)");
+let panels = [], focus = null, began = 0, ended = true, over = false;
+// ?p=2 : cette fenêtre ne montre que la case 2.
+const solo = /^\d$/.test(new URLSearchParams(location.search).get("p") || "") ? +new URLSearchParams(location.search).get("p") : null;
+const mine = p => solo === null || p.i === solo;
+if (solo !== null) document.body.classList.add("solo");
+const busy = p => p.state === "searching" || p.state === "writing";
+const tell = body => fetch("do", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => {});
+
+function day(s) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(s);
+  if (!m) return s;
+  return new Date(+m[1], m[2] - 1, +m[3]).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
+}
+// Rend les nœuds de texte à écrire, dans l'ordre.
+function source(it, lines, sep) {
+  const box = el("div", "src");
+  if (/^https?:\/\//i.test(it.url)) {
+    const a = el("a"); a.href = it.url; a.target = "_blank"; a.rel = "noopener noreferrer nofollow"; a.title = it.url;
+    box.append(a); lines.push([a, it.site + " ↗"]);
+    if (/^https?:\/\//i.test(it.url2)) { const b = el("a"); b.href = it.url2; b.target = "_blank"; b.rel = a.rel; b.title = it.url2; box.append(b); lines.push([b, it.site2 + " ↗"]); }
+    if (it.date) { const d = el("span"); box.append(d); lines.push([d, day(it.date)]); }
+    if (it.lone) box.append(el("span", "only", "une seule source"));
+    if (!it.sure) box.append(el("span", "", "lien non vérifié"));
+  } else if (sep) { const d = el("span"); box.append(d); lines.push([d, "imaginé par Sky, sans source directe"]); }
+  return box;
+}
+function draw(p, it) {
+  const lines = [];
+  const put = (tag, cls, text, into) => { const e = el(tag, cls); into.append(e); if (text) lines.push([e, text]); return e; };
+  if (p.kind === "table") {
+    const tr = el("tr", "row"), from = el("tr", "from"), td = el("td");
+    for (const c of it.cells) put("td", "", c, tr);
+    td.colSpan = it.cells.length; td.append(source(it, lines)); from.append(td);
+    p.rows.append(tr, from);
+    return { box: tr, lines };
+  }
+  const box = el("article", "it");
+  if (p.kind === "posts") {
+    const who = el("div", "who"); box.append(who);
+    put("span", "", it.author || it.title || "Auteur non précisé", who);
+    put("span", "said", it.quote ? "a écrit" : "en résumé", who);
+    if (it.text) put("p", "", it.quote ? "« " + it.text + " »" : it.text, box);
+  } else {
+    const h = el("h3");
+    if (it.horizon) put("span", "when", it.horizon, h);
+    if (it.title) put("span", "", it.title, h);
+    if (h.firstChild) box.append(h);
+    if (it.text) put("p", "", it.text, box);
+  }
+  box.append(source(it, lines, p.kind === "futures"));
+  p.list.append(box);
+  return { box, lines };
+}
+function columns(p) {
+  if (p.kind !== "table" || !p.columns.length || p.rows) return;
+  const t = el("table"), h = el("thead"), r = el("tr");
+  for (const c of p.columns) { const th = el("th", "", c); th.scope = "col"; r.append(th); }
+  h.append(r); p.rows = el("tbody"); t.append(h, p.rows); p.list.append(t);
+}
+function add(p, it, now) {
+  columns(p);
+  if (p.kind === "table" && !p.rows) return;
+  p.count++;
+  if (now || document.hidden || calm.matches) { p.wait.hidden = true; for (const [e, t] of draw(p, it).lines) e.textContent = t; }
+  else p.queue.push(it);
+}
+function paint(p) {
+  const on = busy(p);
+  p.box.classList.toggle("busy", on);
+  p.doing.textContent = on ? p.activity : { done: "Terminé", partial: "Incomplet", empty: "Rien trouvé", failed: "Pas abouti", stopped: "Arrêté" }[p.state] || "";
+  p.dot.className = on ? "busy" : p.state === "done" ? "" : "bad";
+  const blank = !p.count && !p.queue.length && !p.list.childElementCount;
+  p.wait.hidden = !(on && blank);
+  p.note.textContent = on ? "" : p.note_text; p.note.hidden = on || !p.note_text;
+  p.box.classList.toggle("lone", !on && blank);
+  if (!on && blank) p.note.append(el("span", "retry", "Pour réessayer : « Sky, creuse la case " + (p.i + 1) + " »"));
+}
+function layout() {
+  const m = $("main"), big = focus != null && panels[focus];
+  m.className = (big ? "big" : "n" + panels.length);
+  m.style.setProperty("--rest", Math.max(1, panels.length - 1));
+  panels.forEach((p, i) => { p.box.classList.toggle("on", i === focus); p.box.hidden = p.gone; });
+  if (solo !== null) document.body.classList.toggle("large", focus === solo);
+  $("grid").hidden = !big; $("grid").textContent = "Vue en " + panels.length;
+}
+function smooth(f) { if (document.startViewTransition && !document.hidden && !calm.matches) document.startViewTransition(f); else f(); }
+function clock() {
+  const n = panels.filter(busy).length, s = Math.round((performance.now() - began) / 1000);
+  if (!ended) $("status").textContent = (n > 1 ? n + " chercheurs au travail" : "1 chercheur au travail") + " · " + s + " s";
+  $("stop").hidden = !n;
+}
+function all(d) {
+  over = false; began = performance.now() - d.ms; ended = d.ended; focus = d.focus;
+  document.title = "Tableau Sky · " + (solo !== null && d.panels[solo] ? d.panels[solo].title : d.topic); $("topic").textContent = d.topic;
+  $("main").replaceChildren(); $("hands").replaceChildren(); $("dots").replaceChildren();
+  panels = d.panels.map((q, i) => {
+    const p = { ...q, note_text: q.note, count: 0, queue: [], i, x: innerWidth / 2, y: innerHeight / 2 };
+    p.box = el("section", "panel c" + i); p.box.setAttribute("aria-label", q.title);
+    const head = el("button", "head"); head.title = "Agrandir ou réduire";
+    p.doing = el("span", "doing"); head.append(el("span", "title", q.title), p.doing);
+    if (solo === null) { head.onclick = () => tell({ do: "focus", i: focus === i ? null : i }); p.box.append(head); }
+    else {
+      const bar = el("div", "bar"), big = el("button", "x", "⤢"), shut = el("button", "x", "✕");
+      big.title = "Agrandir ou réduire"; shut.title = "Fermer cette case";
+      big.onclick = () => tell({ do: "focus", i: focus === i ? null : i }); shut.onclick = () => tell({ do: "shut", i });
+      // Glisser la barre déplace la fenêtre entière.
+      bar.onpointerdown = e => { if (e.button === 0 && !e.target.classList.contains("x")) window.chrome?.webview?.postMessage("drag"); };
+      bar.ondblclick = big.onclick; bar.append(head, big, shut); p.box.append(bar);
+    }
+    if (q.kind === "futures") p.box.append(el("div", "warn", "Scénarios imaginés à partir des sources, pas des faits."));
+    p.list = el("div"); p.wait = el("div", "wait"); for (let k = 0; k < 9; k++) p.wait.append(el("i"));
+    p.scroll = el("div", "body"); p.scroll.tabIndex = -1; p.scroll.append(p.wait, p.list); p.note = el("div", "note"); p.box.append(p.scroll, p.note);
+    p.hand = el("div", "hand rest c" + i);
+    p.hand.innerHTML = '<svg width="22" height="24" viewBox="0 0 22 24"><path d="M2 1.5 20 12.2l-8 1.7-4.3 7.6z" fill="var(--c)" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+    p.hand.append(el("span", "", NAMES[i])); if (mine(p)) $("hands").append(p.hand);
+    p.dot = el("i"); const hold = el("span", "c" + i); hold.append(p.dot); $("dots").append(hold);
+    if (mine(p)) $("main").append(p.box); columns(p);
+    for (const it of q.items) add(p, it, true);
+    paint(p);
+    return p;
+  });
+  // Des exemples qui marchent vraiment avec ce tableau-ci.
+  const only = k => panels.filter(p => p.kind === k).length === 1;
+  $("hints").replaceChildren(el("span", "", "Dis par exemple :"), ...["agrandis " + (only("table") ? "le tableau" : "la case 1"),
+    "creuse " + (only("posts") ? "les tweets" : "la case 2"), "vue en 4", "ferme le tableau"].map(t => el("b", "", "« Sky, " + t + " »")));
+  layout();
+  if (ended) finished(d.ms); else clock();
+}
+function finished(ms) { ended = true; const bad = panels.filter(p => p.state !== "done").length; $("status").textContent = (bad ? "Terminé, " + bad + (bad > 1 ? " cases incomplètes" : " case incomplète") : "Prêt") + " en " + Math.max(1, Math.round(ms / 1000)) + " s"; $("stop").hidden = true; }
+function bye() {
+  over = true; live.close(); if (solo !== null) return; document.title = "FERME"; $("bye").hidden = false; panels = []; $("hands").replaceChildren();
+  setTimeout(() => window.close(), 60);
+}
+
+const live = new EventSource("live");
+live.onmessage = m => {
+  const d = JSON.parse(m.data), p = panels[d.i];
+  if (d.t === "all") d.closed ? bye() : all(d);
+  else if (d.t === "closed") bye();
+  else if (d.t === "ended") finished(d.ms);
+  else if (d.t === "focus") smooth(() => { focus = d.i; layout(); });
+  else if (!p) return;
+  else if (d.t === "gone") { p.gone = true; layout(); }
+  else if (d.t === "columns") { p.columns = d.columns; columns(p); }
+  else if (d.t === "state") { p.state = d.state; p.activity = d.activity; p.note_text = d.note; paint(p); clock(); }
+  // Le même élément peut arriver deux fois : dans l'état complet, puis seul.
+  else if (d.t === "item" && d.n > p.count) { p.state = "writing"; add(p, d.item); paint(p); }
+};
+live.onerror = () => { if (!over && panels.some(busy)) $("status").textContent = "Lien avec Sky perdu, je réessaie…"; };
+
+// Un geste par image : chaque curseur écrit, ou se promène pendant la recherche.
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(60, now - last); last = now;
+  for (const p of panels) {
+    if (!mine(p) || p.gone) continue;
+    const zone = p.scroll.getBoundingClientRect();
+    let to = null;
+    if (!p.pen && p.queue.length) { p.wait.hidden = true; p.pen = draw(p, p.queue.shift()); p.at = 0; }
+    if (p.pen) {
+      // Plus il y a de texte en attente, plus la main va vite.
+      let left = Math.ceil(dt * (.55 + p.queue.length * .5)); 
+      while (left > 0 && p.pen.lines.length) {
+        const [e, t] = p.pen.lines[0], n = Math.min(left, t.length - p.at);
+        p.at += n; left -= n; e.textContent = t.slice(0, p.at);
+        if (p.at >= t.length) { p.pen.lines.shift(); p.at = 0; p.end = e; } else p.end = e;
+      }
+      const r = document.createRange(); r.selectNodeContents(p.end); const rs = r.getClientRects(), c = rs[rs.length - 1];
+      if (c) {
+        if (c.bottom > zone.bottom - 14) p.scroll.scrollTop += c.bottom - zone.bottom + 40;
+        to = [c.right + 1, Math.min(c.bottom - 5, zone.bottom - 34)];
+      }
+      if (!p.pen.lines.length) { p.pen = null; if (!p.queue.length && !busy(p)) p.home = true; }
+      p.idle = 0;
+    } else if (busy(p)) {
+      p.idle = (p.idle || 0) + dt;
+      const t = now / 1000 + p.i * 1.7, w = zone.width, h = zone.height;
+      to = [zone.left + w * (.42 + .3 * Math.sin(t * 1.1)), zone.top + h * (.4 + .27 * Math.sin(t * .7 + p.i))];
+    } else if (p.home || p.scroll.scrollTop && p.idle != null) { p.home = false; p.idle = null; p.scroll.scrollTo({ top: 0, behavior: "smooth" }); }
+    p.hand.classList.toggle("rest", !to);
+    if (to) { const k = 1 - Math.exp(-dt / (p.pen ? 45 : 170)); p.x += (Math.min(to[0], innerWidth - 74) - p.x) * k; p.y += (to[1] - p.y) * k; p.hand.style.transform = `translate(${p.x}px,${p.y}px)`; }
+  }
+  if (!ended) clock();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+// En arrière-plan, le navigateur gèle l'animation : on pose le texte d'un coup.
+setInterval(() => { if (document.hidden) for (const p of panels) { if (p.pen) { for (const [e, t] of p.pen.lines) e.textContent = t; p.pen = null; } while (p.queue.length) for (const [e, t] of draw(p, p.queue.shift()).lines) e.textContent = t; } }, 700);
+
+$("grid").onclick = () => tell({ do: "focus", i: null });
+$("stop").onclick = () => tell({ do: "stop" });
+$("close").onclick = () => tell({ do: "close" });
+addEventListener("keydown", e => { if (e.key === "Escape") panels.some(busy) ? tell({ do: "stop" }) : focus != null && tell({ do: "focus", i: null }); });
+</script>
+</body>
+</html>

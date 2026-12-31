@@ -2,22 +2,28 @@
 
 **Open-source voice assistant for Windows.** Speak naturally, and Custom Dive controls your apps, mouse and keyboard with the AI of your choice. *(Français plus bas.)*
 
-**[Download the preview (Windows, 64 MB)](https://github.com/ovelti0-gif/custom-dive/raw/main/BUA-Dive-Setup.exe)**
-
-> This is an early preview. It still shows its former name, **BUA Dive**, and some texts are only in French. The first version named Custom Dive will install over it.
+**[Download for Windows (64 MB)](https://github.com/ovelti0-gif/custom-dive/raw/main/Custom-Dive-Setup.exe)**
 
 ## Install
 1. Download the file and open it. The app is not signed, so Windows may show a warning: choose *More info*, then *Run anyway*, only if the file comes from this page. Keep your antivirus on.
-2. Open **Sky** from the desktop and follow the welcome screen. Choose *Install voice* (the speech model is downloaded once and runs on your PC).
+2. Open **Custom Dive** from the desktop and follow the welcome screen. Choose *Download* on the voice page (the speech model is downloaded once and runs on your PC).
 3. In Settings, choose your AI (Claude, ChatGPT, Gemini…) and sign in with **your own** account.
 4. Say "Sky", then what you want: "Sky, open YouTube". Say "stop" or press **Esc** to stop it.
 
 ## Good to know
 - It sees your screen and uses your mouse and keyboard. What it needs (your request, what is on the screen) goes to the AI you chose, under its own terms and limits.
 - Close what you do not want it to see (bank, private messages).
-- To remove it: Windows *Settings > Apps*.
+- To remove it: Windows *Settings > Apps*. Your settings and history stay in `%APPDATA%\BUADive-Computer` until you delete that folder.
 
-File check (SHA-256): `b6daa2089037279cf8b249552b9bb128f814558401def026dfd6cf9dfb6b98b1`
+File check (SHA-256): `fd1b629edca50ee8b0e532c6030e23777ae4a975109bc9a37cbc2d6c6f941c77`
+
+## Settings
+- **Language**: English or French, first line of *Settings > Controls*. It answers in the language you speak.
+- **Answer style**: how its answers look on your screen.
+- **Updates**: *Settings > Updates* looks for a new version only when you click.
+
+## Build it yourself
+Rust (stable) and, for Windows from Linux, `mingw-w64`: `cargo build --release -p buadive-app` on Windows, or `./build-win.sh build --release -p buadive-app`. The program is also the installer: rename it `Custom-Dive-Setup.exe`.
 
 ---
 
@@ -25,20 +31,25 @@ File check (SHA-256): `b6daa2089037279cf8b249552b9bb128f814558401def026dfd6cf9df
 
 **Assistant vocal open source pour Windows.** Parle naturellement, et Custom Dive contrôle tes applis, ta souris et ton clavier avec l'IA de ton choix.
 
-**[Télécharger l'aperçu (Windows, 64 Mo)](https://github.com/ovelti0-gif/custom-dive/raw/main/BUA-Dive-Setup.exe)**
-
-> C'est un premier aperçu. Il affiche encore son ancien nom, **BUA Dive**. La première version au nom de Custom Dive s'installera par-dessus.
+**[Télécharger pour Windows (64 Mo)](https://github.com/ovelti0-gif/custom-dive/raw/main/Custom-Dive-Setup.exe)**
 
 ## Installer
 1. Télécharge le fichier et ouvre-le. L'appli n'est pas signée, donc Windows peut afficher un avertissement : choisis *Informations complémentaires*, puis *Exécuter quand même*, seulement si le fichier vient de cette page. Garde ton antivirus allumé.
-2. Ouvre **Sky** depuis le bureau et suis l'écran de bienvenue. Choisis d'installer la voix (elle se télécharge une fois et fonctionne sur ton PC).
+2. Ouvre **Custom Dive** depuis le bureau et suis l'écran de bienvenue. Sur la page de la voix, choisis *Download* (elle se télécharge une fois et fonctionne sur ton PC).
 3. Dans les réglages, choisis ton IA (Claude, ChatGPT, Gemini…) et connecte-toi avec **ton propre** compte.
 4. Dis « Sky », puis ce que tu veux : « Sky, ouvre YouTube ». Dis « stop » ou appuie sur **Échap** pour l'arrêter.
 
 ## À savoir
 - L'appli voit ton écran et utilise ta souris et ton clavier. Ce dont elle a besoin (ta demande, ce qui est à l'écran) part vers l'IA que tu as choisie.
 - Ferme ce que tu ne veux pas lui montrer (banque, messages privés).
-- Pour l'enlever : *Paramètres > Applications* de Windows.
+- Pour l'enlever : *Paramètres > Applications* de Windows. Tes réglages et l'historique restent dans `%APPDATA%\BUADive-Computer` tant que tu n'effaces pas ce dossier.
+
+Vérification du fichier (SHA-256) : `fd1b629edca50ee8b0e532c6030e23777ae4a975109bc9a37cbc2d6c6f941c77`
+
+## Réglages
+- **Langue** : anglais ou français, première ligne de *Settings > Controls*. L'appli démarre en anglais et répond dans la langue que tu parles.
+- **Style des réponses** : l'aspect de ses réponses à l'écran.
+- **Mises à jour** : l'appli cherche une nouvelle version seulement quand tu cliques.
 
 ---
 
