@@ -4,7 +4,7 @@
 
 [How it works, from A to Z](HOW_IT_WORKS.md) · [Install with your AI assistant, or build it yourself](INSTALL_WITH_CLAUDE.md)
 
-**[Download for Windows (66 MB)](https://github.com/ovelti0-gif/custom-dive/raw/main/Custom-Dive-Setup.exe)** · **[Download for Mac, version 5 for now (31 MB)](https://github.com/ovelti0-gif/custom-dive/raw/main/Custom-Dive-macOS-arm64.dmg)**
+**[Download for Windows (66 MB)](https://github.com/ovelti0-gif/custom-dive/raw/main/Custom-Dive-Setup.exe)** · **[Download for Mac, test version (31 MB)](https://github.com/ovelti0-gif/custom-dive/raw/main/Custom-Dive-macOS-arm64.dmg)**
 
 ## Install on Windows
 1. Download the file and open it. The app is not signed, so Windows may show a warning: choose *More info*, then *Run anyway*, only if the file comes from this page. Keep your antivirus on.
@@ -19,7 +19,7 @@ Needs an Apple chip (M1 or later) and macOS 14 or later. The Mac app builds corr
 3. In the same place, allow Custom Dive under *Accessibility*, *Screen Recording* and *Microphone*, then quit it and open it again.
 4. Install the voice, choose your AI and sign in, as on Windows.
 
-File check (SHA-256): `7c65c861cb99610c22d4db75ed1495b06ea8404379b3a88eff384e0320e545db`
+File check (SHA-256): `47106bce9b66c9a3816db80ba4014349d8295fa74607cbeef49663571f6400ba`
 
 ## New in version 6
 - Instant stop: it freezes, keeps its task, and resumes when you say so.
@@ -48,7 +48,7 @@ Rust (stable) and, for Windows from Linux, `mingw-w64`: `cargo build --release -
 
 **Assistant vocal open source pour Windows et Mac.** Parle naturellement, et Custom Dive contrôle tes applis, ta souris et ton clavier avec l'IA de ton choix.
 
-**[Télécharger pour Windows (66 Mo)](https://github.com/ovelti0-gif/custom-dive/raw/main/Custom-Dive-Setup.exe)** · **[Télécharger pour Mac, version 5 pour l'instant (31 Mo)](https://github.com/ovelti0-gif/custom-dive/raw/main/Custom-Dive-macOS-arm64.dmg)**
+**[Télécharger pour Windows (66 Mo)](https://github.com/ovelti0-gif/custom-dive/raw/main/Custom-Dive-Setup.exe)** · **[Télécharger pour Mac, version d'essai (31 Mo)](https://github.com/ovelti0-gif/custom-dive/raw/main/Custom-Dive-macOS-arm64.dmg)**
 
 ## Installer sur Windows
 1. Télécharge le fichier et ouvre-le. L'appli n'est pas signée, donc Windows peut afficher un avertissement : choisis *Informations complémentaires*, puis *Exécuter quand même*, seulement si le fichier vient de cette page. Garde ton antivirus allumé.
@@ -63,7 +63,7 @@ Il faut une puce Apple (M1 ou plus récent) et macOS 14 ou plus. L'appli Mac se 
 3. Au même endroit, autorise Custom Dive dans *Accessibilité*, *Enregistrement de l'écran* et *Micro*, puis quitte l'appli et rouvre-la.
 4. Installe la voix, choisis ton IA et connecte-toi, comme sur Windows.
 
-Vérification du fichier (SHA-256) : `7c65c861cb99610c22d4db75ed1495b06ea8404379b3a88eff384e0320e545db`
+Vérification du fichier (SHA-256) : `47106bce9b66c9a3816db80ba4014349d8295fa74607cbeef49663571f6400ba`
 
 ## Nouveau dans la version 6
 - Arrêt net : elle se fige, garde sa tâche et reprend quand tu le dis.
