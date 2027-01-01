@@ -18,6 +18,7 @@ Needs an Apple chip (M1 or later) and macOS 14 or later. The Mac app builds corr
 2. Open it. It is not signed by Apple, so macOS blocks it the first time: go to *System Settings > Privacy & Security* and choose *Open Anyway*, only if the file comes from this page.
 3. In the same place, allow Custom Dive under *Accessibility*, *Screen Recording* and *Microphone*, then quit it and open it again.
 4. Install the voice, choose your AI and sign in, as on Windows.
+5. On Mac it listens only when you press **Option + Shift + Space**. To wake it by saying "Sky", turn that on in *Settings > Voice*.
 
 File check (SHA-256): `47106bce9b66c9a3816db80ba4014349d8295fa74607cbeef49663571f6400ba`
 
@@ -29,7 +30,9 @@ File check (SHA-256): `47106bce9b66c9a3816db80ba4014349d8295fa74607cbeef49663571
 
 ## Good to know
 - It sees your screen and uses your mouse and keyboard. What it needs (your request, what is on the screen) goes to the AI you chose, under its own terms and limits.
-- Close what you do not want it to see (bank, private messages).
+- Close what you do not want it to see (bank, invoices, private messages). For certainty, quit Custom Dive while you look at them.
+- Password managers and a few French banks are refused by default, by window name. Add yours: "Sky, never look at <name>". On Mac, a window behind the front one is not masked.
+- To send nothing to an online AI, a local model can be used (see [Install guide](INSTALL_WITH_CLAUDE.md)).
 - To remove it: Windows *Settings > Apps*. Your settings and history stay in `%APPDATA%\BUADive-Computer` until you delete that folder.
 
 File check (SHA-256): `dac0d4439fbd770b336c21d17f81ae549e8ab70dc0efe4b2369d49db9ece065a`
@@ -62,6 +65,7 @@ Il faut une puce Apple (M1 ou plus récent) et macOS 14 ou plus. L'appli Mac se 
 2. Ouvre-la. Elle n'est pas signée par Apple, donc macOS la bloque la première fois : va dans *Réglages Système > Confidentialité et sécurité* et choisis *Ouvrir quand même*, seulement si le fichier vient de cette page.
 3. Au même endroit, autorise Custom Dive dans *Accessibilité*, *Enregistrement de l'écran* et *Micro*, puis quitte l'appli et rouvre-la.
 4. Installe la voix, choisis ton IA et connecte-toi, comme sur Windows.
+5. Sur Mac, elle n'écoute que quand tu appuies sur **Option + Maj + Espace**. Pour la réveiller en disant « Sky », active-le dans *Settings > Voice*.
 
 Vérification du fichier (SHA-256) : `47106bce9b66c9a3816db80ba4014349d8295fa74607cbeef49663571f6400ba`
 
@@ -73,7 +77,9 @@ Vérification du fichier (SHA-256) : `47106bce9b66c9a3816db80ba4014349d8295fa746
 
 ## À savoir
 - L'appli voit ton écran et utilise ta souris et ton clavier. Ce dont elle a besoin (ta demande, ce qui est à l'écran) part vers l'IA que tu as choisie.
-- Ferme ce que tu ne veux pas lui montrer (banque, messages privés).
+- Ferme ce que tu ne veux pas lui montrer (banque, factures, messages privés). Pour être sûr, quitte Custom Dive pendant que tu les regardes.
+- Les gestionnaires de mots de passe et quelques banques françaises sont refusés d'office, d'après le nom de la fenêtre. Ajoute la tienne : « Sky, ne regarde jamais <nom> ». Sur Mac, une fenêtre située derrière n'est pas masquée.
+- Pour ne rien envoyer à une IA en ligne, on peut utiliser une IA installée sur l'ordinateur (voir le guide d'installation).
 - Pour l'enlever : *Paramètres > Applications* de Windows. Tes réglages et l'historique restent dans `%APPDATA%\BUADive-Computer` tant que tu n'effaces pas ce dossier.
 
 Vérification du fichier (SHA-256) : `dac0d4439fbd770b336c21d17f81ae549e8ab70dc0efe4b2369d49db9ece065a`
