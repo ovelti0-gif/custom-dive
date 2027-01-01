@@ -445,8 +445,9 @@ fn run_gui(rt: tokio::runtime::Runtime, start_in_background: bool) -> Result<()>
     }
     let cfg = Arc::new(RwLock::new(AppConfig::load()));
     buadive_cursor::set_answer_style(cfg.read().answer_style);
+    buadive_core::style::store::load();
     let pointer_config = Arc::clone(&cfg);
-    let hub = SteeringHub::new().with_point_reader(move |text| {
+    let hub = SteeringHub::new().commanding().with_point_reader(move |text| {
         if !buadive_core::steer::pointing_question(text) || !pointer_config.try_read()?.pointer_context {
             return None;
         }
@@ -476,32 +477,20 @@ fn run_gui(rt: tokio::runtime::Runtime, start_in_background: bool) -> Result<()>
         .with_short_pause(buadive_agent::controller::short_navigation_request)
         .with_early_navigation(buadive_agent::controller::early_navigation_request);
     let voice = VoiceEngine::start(cfg.read().voice.clone(), voice_hub);
-    let confirm_cfg = Arc::clone(&cfg);
     let confirm_voice = voice.clone();
     let confirm_hub = hub.clone();
     let mut harness = AgentHarness::new(providers.clone(), executor, traces, hub.clone())
         .with_confirm_handler(move |action, target, detail| {
-            // Respect live config toggle even if flipped mid-run via "Bypass all"
-            // Payer ou effacer pour de bon se demande toujours.
-            if !confirm_cfg.read().confirm_dialog_enabled && !detail.contains("\"always_ask\":true") {
-                return true;
-            }
+            // Le niveau d'autonomie a déjà été jugé (permit.rs) : ici, on ne fait que poser la question.
+            let req = confirm::ConfirmRequest { action: action.to_string(), target: target.to_string(), detail: detail.to_string() };
             match confirm::request_human_confirmation_live(
-                &confirm::ConfirmRequest {
-                    action: action.to_string(),
-                    target: target.to_string(),
-                    detail: detail.to_string(),
-                },
+                &req,
                 Some(confirm_voice.clone()),
                 Some(confirm_hub.clone()),
             ) {
                 confirm::ConfirmOutcome::Approved => true,
-                confirm::ConfirmOutcome::BypassAll => {
-                    let mut c = confirm_cfg.write();
-                    c.confirm_dialog_enabled = false;
-                    let _ = c.save();
-                    true
-                }
+                // « Toujours pour Discord » : retenu pour cette appli, et pour envoyer seulement.
+                confirm::ConfirmOutcome::Always => { if let Some(app) = req.grant_app() { buadive_core::trust::grant(&app); } true }
                 confirm::ConfirmOutcome::Denied => false,
             }
         });
@@ -620,6 +609,7 @@ fn run_gui(rt: tokio::runtime::Runtime, start_in_background: bool) -> Result<()>
             let ev = match events.recv().await {
                 #[cfg(target_os = "linux")]
                 Ok(ev) if ev.queued_epoch.is_some_and(|epoch| epoch != runner.hub.cancel_epoch()) => continue,
+                Ok(ev) if runner.hub.is_stale(&ev) => continue,
                 Ok(ev) if ev.signal == SteerSignal::PrepareSession => {
                     notch::wake();
                     if !runner.status().running {
@@ -663,6 +653,7 @@ fn run_gui(rt: tokio::runtime::Runtime, start_in_background: bool) -> Result<()>
                     active_session = Some(outcome);
                     notch::wake();
                 }
+                Err(e) if e.is::<buadive_core::halt::Stopped>() => notch::wake(),
                 Err(e) => {
                     runner.set_status_text(format!("Error: {e:#}"));
                     notch::wake();

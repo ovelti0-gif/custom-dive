@@ -116,7 +116,7 @@ impl Scene {
 
 fn draw(s: &mut Sheet, item: &Item, stroke: Option<&Ink>, p: f32) {
     let k = s.k;
-    let own = ACCENT;
+    let own = { let c = buadive_core::style::marks(); (c.0, c.1, c.2) };
     match item {
         Item::Marker { x, y, width, height, color, lines, dark, letters, .. } => {
             let rgb = parse_color(color.as_deref(), MARKER);

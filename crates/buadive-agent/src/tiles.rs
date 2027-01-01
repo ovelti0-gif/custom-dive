@@ -121,6 +121,7 @@ mod live {
                 // Sa propre fenêtre : un onglet ne se range pas dans un carré.
                 Some(exe) => {
                     let flag = if desk::stem(&exe).contains("firefox") { "-new-window" } else { "--new-window" };
+                    buadive_core::halt::check("ouvrir")?;
                     std::process::Command::new(exe).args([flag, url.as_str()]).spawn()?;
                 }
                 None => { AppCatalog::open_url(url)?; }
@@ -216,7 +217,7 @@ pub async fn side_by_side(exec: &ToolExecutor, wanted: Vec<(Target, Option<Strin
     let puts = targets.into_iter().zip(areas).map(|(what, area)| Put { what, area }).collect();
     let apps = exec.apps.clone();
     let epoch = hub.as_ref().map(|h| h.cancel_epoch());
-    tokio::task::spawn_blocking(move || arrange(puts, &apps, work, taken.contains(&true), &|| hub.as_ref().map(|h| h.cancel_epoch()) != epoch)).await.unwrap_or_default()
+    buadive_core::halt::blocking(move || arrange(puts, &apps, work, taken.contains(&true), &|| hub.as_ref().map(|h| h.cancel_epoch()) != epoch)).await.unwrap_or_default()
 }
 
 /// Les curseurs de couleur vont chacun à leur carré. Décor seulement.

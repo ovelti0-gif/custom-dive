@@ -221,7 +221,7 @@ mod live {
 
 pub async fn snapshot() -> Option<Snapshot> {
     #[cfg(windows)]
-    { tokio::time::timeout(std::time::Duration::from_secs(6), tokio::task::spawn_blocking(live::snapshot)).await.ok()?.ok().filter(|s| s.ram_total > 0) }
+    { tokio::time::timeout(std::time::Duration::from_secs(6), buadive_core::halt::blocking(live::snapshot)).await.ok()?.ok().filter(|s| s.ram_total > 0) }
     #[cfg(not(windows))]
     { None }
 }

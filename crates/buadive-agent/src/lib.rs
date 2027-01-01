@@ -28,9 +28,17 @@ pub mod perf;
 pub mod sound;
 pub mod sites;
 pub mod words;
+pub mod fence;
+pub mod halting;
+pub mod permit;
 pub mod jobs;
 pub mod panel;
+pub mod as_him;
+mod extras;
+mod show_how;
+mod look;
 pub mod aside;
+pub mod background;
 mod colleague;
 pub mod briefing;
 mod one_drawing;
@@ -80,4 +88,11 @@ pub use task_record::TaskRecord;
 /// Plusieurs choses dans la même phrase : « ouvre Discord et Spotify ».
 pub(crate) fn plural(text: &str) -> bool {
     buadive_core::french::fold(text).split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "et" | "puis" | "ensuite" | "apres" | "avec" | "and" | "then"))
+}
+
+/// Rend ce qui ne resservira pas, quand rien ne se passe depuis un moment.
+#[cfg(windows)]
+pub fn rest_memory() {
+    let open: Vec<isize> = buadive_cursor::desk::windows().into_iter().map(|w| w.hwnd).collect();
+    picture::forget_closed(|w| open.contains(&w));
 }

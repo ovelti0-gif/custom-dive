@@ -1,4 +1,5 @@
-use crate::types::{BrowserTab, Rect, TargetVerification, UiNode, UiSnapshot, WindowInfo};
+use crate::types::{BrowserTab, Glance, Rect, TargetVerification, UiNode, UiSnapshot, WindowInfo};
+use buadive_core::halt::{self, Here, Order};
 use anyhow::{anyhow, Result};
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -58,6 +59,7 @@ enum UiaCommand {
         limit: usize,
         reply: oneshot::Sender<Result<Vec<UiNode>>>,
     },
+    Glance { hwnd: isize, known: Vec<String>, reply: oneshot::Sender<Result<Glance>> },
     FindWords { hwnd: isize, words: String, near: Option<(i32, i32)>, reply: oneshot::Sender<Result<Vec<Rect>>> },
     QueryRegion {
         hwnd: isize,
@@ -138,12 +140,18 @@ enum UiaCommand {
 /// Thread-safe handle to a dedicated accessibility worker (UI Automation or the macOS Accessibility API).
 #[derive(Clone)]
 pub struct UiaEngine {
-    tx: mpsc::Sender<UiaCommand>,
+    tx: Line,
 }
+
+/// Chaque demande part avec le numéro de la demande de l'utilisateur : le fil d'accessibilité agit en son nom,
+/// et un arrêt survenu pendant l'attente la périme.
+#[derive(Clone)]
+struct Line(mpsc::Sender<(Order, UiaCommand)>);
+impl Line { fn send(&self, cmd: UiaCommand) -> std::result::Result<(), ()> { self.0.send((halt::order(), cmd)).map_err(|_| ()) } }
 
 impl UiaEngine {
     pub fn start() -> Result<Self> {
-        let (tx, rx) = mpsc::channel::<UiaCommand>();
+        let (tx, rx) = mpsc::channel::<(Order, UiaCommand)>();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
 
         std::thread::Builder::new()
@@ -159,7 +167,8 @@ impl UiaEngine {
                         return;
                     }
                 };
-                while let Ok(cmd) = rx.recv() {
+                while let Ok((order, cmd)) = rx.recv() {
+                    let _here = Here::new(order);
                     match cmd {
                         UiaCommand::ReadTextRows { element_id, reply } => {
                             let _ = reply.send(backend.read_text_rows(&element_id));
@@ -172,6 +181,12 @@ impl UiaEngine {
                         }
                         UiaCommand::QueryControls { hwnd, roles, name_hint, limit, reply } => {
                             let _ = reply.send(backend.query_controls(hwnd, &roles, name_hint.as_deref(), limit));
+                        }
+                        UiaCommand::Glance { hwnd, known, reply } => {
+                            #[cfg(windows)]
+                            let _ = reply.send(backend.glance(hwnd, &known));
+                            #[cfg(not(windows))]
+                            { let _ = (hwnd, known); let _ = reply.send(Err(anyhow!("not available here"))); }
                         }
                         UiaCommand::FindWords { hwnd, words, near, reply } => {
                             let _ = reply.send(backend.find_words(hwnd, &words, near));
@@ -243,7 +258,7 @@ impl UiaEngine {
             .recv()
             .map_err(|_| anyhow!("UIA worker failed during startup"))??;
 
-        Ok(Self { tx })
+        Ok(Self { tx: Line(tx) })
     }
 
     async fn await_reply<T>(
@@ -304,6 +319,14 @@ impl UiaEngine {
             })
             .map_err(|_| anyhow!("UIA worker disconnected"))?;
         Self::await_reply(rx, "query_controls", Duration::from_millis(2500)).await
+    }
+
+    /// Un coup d'œil pour savoir si une fenêtre travaille encore, même recouverte. Ne rend que l'adresse, les boutons
+    /// dont le nom est dans `known`, le nom des champs et la progression : jamais le texte de la page.
+    pub async fn glance(&self, hwnd: isize, known: Vec<String>) -> Result<Glance> {
+        let (reply, rx) = oneshot::channel();
+        self.tx.send(UiaCommand::Glance { hwnd, known, reply }).map_err(|_| anyhow!("UIA worker disconnected"))?;
+        Self::await_reply(rx, "glance", Duration::from_millis(2500)).await
     }
 
     /// Les mots exacts affichés dans la fenêtre : un rectangle par ligne. Vide si l'appli ne donne pas son texte.
@@ -789,11 +812,14 @@ pub fn is_browser_process(process_name: &str) -> bool {
     }
     if cfg!(target_os = "macos") {
         // Names are whole app names here, so match exactly: "Obsidian" contains "dia".
+        // Shared code asks with the Windows spelling ("opera.exe"), and short names come from process stems.
+        let p = p.trim_end_matches(".exe");
         return [
+            "chrome", "msedge", "brave",
             "dia", "google chrome", "google chrome canary", "chromium", "microsoft edge", "arc",
             "brave browser", "firefox", "opera", "vivaldi", "zen", "safari", "orion",
         ]
-        .contains(&p.as_str());
+        .contains(&p);
     }
     if cfg!(target_os = "linux") {
         return matches!(p.trim_end_matches(".exe"),
@@ -965,7 +991,7 @@ fn guarded(mut s: UiSnapshot) -> UiSnapshot {
         if n.role == "edit" && !n.is_protected && privacy::is_secret_field(&n.name) { n.is_protected = true; }
         if n.is_protected { n.value = None; }
     }
-    if privacy::is_keeper(&s.window.process_name, &s.window.title) {
+    if privacy::never_seen(&s.window.process_name, &s.window.title) {
         for n in &mut s.nodes {
             n.value = None;
             if matches!(n.role.as_str(), "text" | "doc" | "cell") { n.name = "(hidden)".into(); }

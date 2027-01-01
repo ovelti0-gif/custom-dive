@@ -333,7 +333,7 @@ pub(super) fn hide(_: Window) {
     });
 }
 
-pub(super) fn present(_: Window, frame: &Pixmap, scale: f32, lift: f32, bottom: bool) {
+pub(super) fn present(_: Window, frame: &Pixmap, scale: f32, lift: f32, bottom: bool, _spot: Option<buadive_core::place::Spot>) {
     let scale = scale.max(1.0);
     let frame = NotchFrame { pixels: frame.clone(), bottom, lift };
     if NEXT_FRAME.lock().replace((frame, scale)).is_some() {

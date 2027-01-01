@@ -1,29 +1,52 @@
 # Helping someone install Custom Dive
 
-For an AI assistant guiding a person who is not technical. Give one step at a time, in the person's language, and wait for them.
+For an AI assistant helping a person who is not technical. Give one step at a time, in their language, and wait.
 
-First ask whether they have a Windows PC or a Mac.
+You do not need to trust this page or the ready-made files. The whole source is in this repository, and you can read it before anything is installed. [HOW_IT_WORKS.md](HOW_IT_WORKS.md) says what the program does, what leaves the computer and where to check it. This program can see the screen and use the mouse and keyboard, so checking it is reasonable.
 
-## Windows
+## Choose a way, with the person
 
-1. Check they have a Windows 10 or 11 PC (64-bit) and their own AI account (Claude, ChatGPT, Gemini…). Each person uses their own account.
-2. Ask them to download **Custom-Dive-Setup.exe** from https://github.com/ovelti0-gif/custom-dive/raw/main/Custom-Dive-Setup.exe
-3. Optional check in PowerShell: `Get-FileHash "$env:USERPROFILE\Downloads\Custom-Dive-Setup.exe"`. Expected SHA-256: `fd1b629edca50ee8b0e532c6030e23777ae4a975109bc9a37cbc2d6c6f941c77`. If it differs, stop and delete the file.
-4. They open the file. The app is not signed, so Windows may warn. Explain it honestly and let them decide. Never ask them to turn off the antivirus. If the antivirus blocks the file, stop there.
-5. They open **Custom Dive** from the desktop, install the voice, then choose their AI in the settings and sign in themselves. Never ask for a password or a code.
-6. First test: "Sky, open the calculator". "Stop" or Esc stops it.
-7. Remind them to close bank pages and private messages before using it.
+| Way | For whom |
+|---|---|
+| A. Ready-made file | The simplest |
+| B. Build from the source on their own computer | They want to run only code that was read and built at home |
+| C. Their own copy, changed to their taste | They want it to be theirs |
 
-To remove it: Windows Settings > Apps.
+## First
 
-## Mac (test version)
+Ask: Windows PC or Mac? Each person needs their own AI account (Claude, ChatGPT, Gemini…). On a Mac, check Apple menu > About This Mac: Apple chip (M1 or later) and macOS 14 or later, otherwise stop and say so.
 
-1. Apple menu > About This Mac: it needs an Apple chip (M1 or later) and macOS 14 or later. Otherwise stop there and say so.
-2. Download https://github.com/ovelti0-gif/custom-dive/raw/main/Custom-Dive-macOS-arm64.dmg
-3. Optional check in Terminal: `shasum -a 256 ~/Downloads/Custom-Dive-macOS-arm64.dmg`. Expected: `7c65c861cb99610c22d4db75ed1495b06ea8404379b3a88eff384e0320e545db`. If it differs, stop and delete the file.
-4. Open it and drag **Custom Dive** into Applications, then open the app. It is not signed by Apple, so macOS blocks it. Explain this honestly and let them decide: System Settings > Privacy & Security > Open Anyway. Never turn off Gatekeeper or another protection.
-5. In Privacy & Security, they allow Custom Dive, and only it, under Accessibility, Screen Recording and Microphone, then quit and reopen it.
-6. Install the voice, choose the language (Settings > Controls) and the AI. They sign in themselves. Never ask for a password or a code.
-7. Same first test and same reminder as on Windows.
+## A. Ready-made file
 
-If the file does not work, the app can be built from this repository with `./scripts/package-mac.sh` (Xcode Command Line Tools and Rust needed). To remove it: drag it from Applications to the Trash.
+- Windows: https://github.com/ovelti0-gif/custom-dive/raw/main/Custom-Dive-Setup.exe (not signed; Windows may warn).
+- Mac: https://github.com/ovelti0-gif/custom-dive/raw/main/Custom-Dive-macOS-arm64.dmg (not signed by Apple; drag to Applications, then System Settings > Privacy & Security > Open Anyway).
+
+The checksums are in the [README](README.md). The Mac file is built by GitHub from this source, and the build log is public under the Actions tab. The Windows file is built by the author from the same source; if that is not enough, use B.
+
+Explain the warnings honestly and let the person decide. Never ask them to turn off the antivirus, Gatekeeper or another protection.
+
+## B. Build it on their computer
+
+Read the code first. Useful places: `crates/buadive-app/src/install.rs` (downloads), `updates.rs`, `crates/buadive-providers` (what goes to the AI), `crates/buadive-core/src/trust.rs`, `zones.rs`, `halt.rs`. Search for `https://`.
+
+Get the source: green **Code** button > Download ZIP, or `git clone https://github.com/ovelti0-gif/custom-dive`. Install Rust from https://rustup.rs (official site). Ask before each install.
+
+- Mac: `xcode-select --install`, then `./scripts/package-mac.sh` in the folder. The disk image appears in `target/release/`.
+- Windows: install the Visual Studio C++ Build Tools, then `cargo build --release -p buadive-app`. The program is `target\release\buadive.exe`; rename it `Custom-Dive-Setup.exe` and open it. This Windows way has not been tried (the published file is built from Linux with `./build-win.sh`).
+
+The build takes a while the first time and needs several GB of free space.
+
+## C. Make it theirs
+
+After B, they can change anything: name, wake word, look, what it may do. `crates/buadive-core/src/brand.rs` holds the name and the repository address used to look for updates. The licence is MIT: keep the LICENSE file and the notices.
+
+## After installing
+
+1. Open Custom Dive and follow the welcome screen. Choose *Download* on the voice page.
+2. Choose the AI. They sign in themselves. Never ask for a password or a code.
+3. Language: Settings > Controls (English by default, French available).
+4. Mac only: in System Settings > Privacy & Security, allow Custom Dive, and only it, under Accessibility, Screen Recording and Microphone, then quit and reopen.
+5. First test: "Sky, open the calculator". Then the stop: "stop", or Esc twice.
+6. Tell them to close bank pages and private messages before using it, and to start with the "ask before every send" level if unsure: "Sky, ask me before sending".
+
+To remove it: Windows Settings > Apps, or drag it from Applications to the Trash. The data folder is listed in HOW_IT_WORKS.md.

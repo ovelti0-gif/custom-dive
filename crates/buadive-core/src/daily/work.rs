@@ -44,6 +44,7 @@ struct Scene { running: bool, jobs: usize, paused: bool, point: bool, talked: Op
 static SCENE: Mutex<Scene> = Mutex::new(Scene { running: false, jobs: 0, paused: false, point: false, talked: None });
 pub fn set_running(on: bool) { SCENE.lock().running = on; }
 pub fn set_jobs(active: usize, paused: bool) { let mut s = SCENE.lock(); (s.jobs, s.paused) = (active, paused); }
+pub fn any_job() -> bool { SCENE.lock().jobs > 0 }
 /// Un point est affiché, ou vient de l'être.
 pub fn set_point(on: bool) { SCENE.lock().point = on; }
 /// On vient de parler d'un travail en fond : « mets-la en pause » le concerne.
@@ -76,22 +77,22 @@ static H: LazyLock<Heads> = LazyLock::new(|| {
             "(repete|redis|redis moi|repete moi|rappelle moi|redis le moi) [ca|le|un coup|encore|ce que tu as dit|ce que tu m as dit|ce que t as dit|ce que tu viens de dire|ta reponse|la reponse|ton message|le message|la derniere reponse|ta derniere reponse|ta phrase]",
             "(remets|reaffiche|remontre|remontre moi|remets moi|rends moi|reaffiche moi|affiche|montre|montre moi|refais voir) [moi] (le message|ton message|ton dernier message|le dernier message|ta reponse|ta derniere reponse|la reponse|la derniere reponse) [d avant|precedent|de tout a l heure]",
             "(j ai pas|je n ai pas) (eu le temps de lire|eu le temps de le lire|pu lire|pu le lire|lu|tout lu) [ton message|ta reponse|le message|la reponse|ce que tu as dit]",
-            "[wait] what did you (say|write|tell me) [again|before]", "(say that|repeat that|repeat|show that) [again]", "(show|bring back) (the last message|your last message|your last answer)",
+            "[wait|sorry] what did you (say|write|tell me|answer|just say) [again|before|just now]", "(show|show me|bring back|give me|repeat) (the|your) (last|previous) (message|answer|reply|response) [again]", "(i missed|i didn t see|i didn t read) (that|it|your answer|your message)", "(say that|repeat that|repeat|show that) [again]", "(show|bring back) (the last message|your last message|your last answer)",
         ]),
         gone: all(&["[le message|ton message|la reponse|ta reponse|ton texte|le texte|mais] [il|elle|ca|c] (a disparu|est parti|est partie|s est enleve|s est efface) [trop vite]", "(the message|your message|it) (disappeared|is gone)"]),
-        hold: all(&["(attends|attend|attendez|patiente|minute|une seconde|une minute|deux secondes) [un peu|un instant|une seconde|une minute|deux secondes|2 secondes|deux minutes|attends]", "(je reflechis|je regarde|je lis)", "(wait|hold on) [a second|a minute]"]),
+        hold: all(&["(attends|attend|attendez|patiente|minute|une seconde|une minute|deux secondes) [un peu|un instant|une seconde|une minute|deux secondes|2 secondes|deux minutes|attends]", "(je reflechis|je regarde|je lis)", "(wait|hold on|hang on|one second|one moment|give me a second|give me a minute|just a second) [a second|a minute|a sec|a moment]"]),
         status: all(&[
             "[mais|et] (tu fais|t es en train de faire|tu es en train de faire|tu fais encore) quoi [la|en ce moment|actuellement|au juste|exactement|du coup|depuis tout a l heure]",
             "[mais|et] (qu est ce que|c est quoi que|c est quoi ce que|que|c est quoi) (tu fais|t es en train de faire|tu es en train de faire|t en train de faire) [la|en ce moment|actuellement|au juste|exactement|depuis tout a l heure] [du coup]",
             "[mais|et|bon] [la] (t en es|tu en es|on en est|ca en est|t en est|tu en est) ou [la|du coup|alors|exactement]", "[mais|et|bon] ou (tu en es|t en es|on en est|ca en est|en es tu)", "que fais tu", "(tu travailles|tu bosses) sur quoi [la|en ce moment]",
             "[c est bon|ca y est] (t as|tu as) [tout] (fini|termine) [tout|ou pas|ou quoi|c est bon|ta recherche|la recherche|le point]", "(la recherche|le point|ta recherche|ton point) (est fini|est finie|est pret|est prete|en est ou|il en est ou|elle en est ou)",
-            "what are you doing [now|right now]", "are you done [yet]", "what s (going on|happening)", "how s it going",
+            "[so] what are you (doing|working on|up to) [now|right now|at the moment]", "where are you at", "how far along are you", "are you (done|finished) [yet|with that]", "(is it|did you) (done|finish|finished|ready) [yet]", "what s (going on|happening)", "how s it going",
         ]),
         left: all(&[
             "[et|mais] (il reste|il te reste|il en reste|ca prend|ca va prendre|t en as pour|tu en as pour|y en a pour|il y en a pour) [encore] (combien de temps|combien|longtemps) [encore|la|environ|du coup|a ton avis]",
             "[et|mais] (dans|pour|encore) combien de temps [est ce que|tu penses] [c est fini|c est pret|tu as fini|t as fini|ca sera fini|ce sera fini|tu finis|tu penses avoir fini|que tu as fini|environ|du coup]",
             "combien de temps [est ce qu|est ce que] [il reste|il te reste|ca prend|encore|ca va prendre|il faut encore|tu penses]", "[c est|ce sera|t as|tu as|t es] (bientot|presque) (fini|pret|prete|termine|bon) [ou pas]",
-            "how long (left|is left|will it take|does it take)", "how much (longer|time left|time is left)",
+            "how long (left|is left|will it take|does it take|will that take|until it s done|until you re done|do you need|is it going to take) [approximately|still]", "how much time (left|is left|do you need)", "(are you|is it) almost (done|finished|ready)", "how much (longer|time left|time is left)",
         ]),
         stop: all(&["(arrete|arreter|stoppe|annule|coupe|abandonne|laisse tomber|oublie) [moi] (la|le|les|l|cette|ce|ta|ton|tes) (recherche|recherches|point|bilan|briefing|dossier|travail en fond)", "(arrete|arrete toi) de (chercher|rechercher|fouiller)", "(stop|cancel) (the search|the research|searching|the briefing)"]),
         pause: all(&["(mets|met|mettre) (la|le) (recherche|point|bilan|briefing) en pause", "(suspends|mets en pause|met en pause) (la|le|ta|ton) (recherche|point|bilan|briefing)", "pause (the research|the search|the briefing)"]),

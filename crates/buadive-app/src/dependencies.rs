@@ -73,7 +73,7 @@ fn brew_install_command(brew: &Path, package: &str) -> tokio::process::Command {
 #[cfg(target_os = "macos")]
 async fn install_package(package: &str) -> Result<()> {
     let Some(brew) = resolve_executable("brew") else {
-        AppCatalog::open_url("https://brew.sh")?;
+        buadive_core::halt::by_hand(|| AppCatalog::open_url("https://brew.sh"))?;
         anyhow::bail!("Install Homebrew, then retry.");
     };
     let mut child = brew_install_command(&brew, package)
@@ -98,7 +98,7 @@ pub async fn speech_runtime() -> Result<()> {
 #[cfg(windows)]
 async fn install_package(id: &str) -> Result<()> {
     let Some(path) = resolve_executable("winget") else {
-        AppCatalog::open_url("https://apps.microsoft.com/detail/9nblggh4nns1")?;
+        buadive_core::halt::by_hand(|| AppCatalog::open_url("https://apps.microsoft.com/detail/9nblggh4nns1"))?;
         anyhow::bail!("Get App Installer from Microsoft, then retry.");
     };
     let status = tokio::process::Command::new(path)
@@ -188,7 +188,8 @@ pub async fn setup(kind: &ProviderKind, installed: bool, id: Option<buadive_core
                 kind.short_name()
             ));
         }
-        AppCatalog::open_url(guide(kind).context("Use an API key in Controls")?)?;
+        let page = guide(kind).context("Use an API key in Controls")?;
+        buadive_core::halt::by_hand(|| AppCatalog::open_url(page))?;
         return Ok("Follow the provider instructions, then refresh models.".into());
     }
     let path = resolve_executable(command)

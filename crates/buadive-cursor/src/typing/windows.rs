@@ -92,6 +92,7 @@ pub fn replace_classic(window: isize, from: usize, to: usize, text: &str) -> boo
         (from - skipped(from).min(from), to - skipped(to).min(to))
     } else { (from, to) };
     let text = wide(text);
+    if buadive_core::halt::check("écrire").is_err() { return false; }
     send(h, EM_SETSEL, from, to as isize).is_some() && send(h, EM_REPLACESEL, 1, text.as_ptr() as isize).is_some()
 }
 
@@ -99,6 +100,7 @@ pub fn replace_classic(window: isize, from: usize, to: usize, text: &str) -> boo
 pub fn append_classic(window: isize, text: &str) -> bool {
     let Some(h) = classic(window) else { return false };
     let text = wide(text);
+    if buadive_core::halt::check("écrire").is_err() { return false; }
     // Une position au-delà de la fin place le curseur à la fin.
     send(h, EM_SETSEL, 0x7FFF_FFF0, 0x7FFF_FFF0).is_some() && send(h, EM_REPLACESEL, 1, text.as_ptr() as isize).is_some()
 }
@@ -114,10 +116,12 @@ fn wait_for_free_keyboard() {
 }
 
 pub fn write(window: isize, text: &str, way: Way, stop: &(dyn Fn() -> bool + Sync)) -> Result<Way> {
+    let _go = buadive_core::halt::gesture()?;
     crate::ensure_not_confirm_dialog(window)?;
     if way == Way::Direct {
         if let Some(h) = classic(window) {
             let text = wide(text);
+            buadive_core::halt::check("écrire")?;
             if send(h, EM_REPLACESEL, 1, text.as_ptr() as isize).is_some() { return Ok(Way::Direct); }
             bail!("The text field did not answer. Look at the screen before writing again.");
         }
@@ -128,6 +132,7 @@ pub fn write(window: isize, text: &str, way: Way, stop: &(dyn Fn() -> bool + Syn
         match with_borrowed_clipboard(text, || crate::send_hotkey("ctrl+v")) {
             // Même si l'appli n'a pas encore lu le texte : l'écrire aussi au clavier le mettrait deux fois. La relecture décidera.
             Ok(_) => return Ok(Way::Paste),
+            Err(e) if e.is::<buadive_core::halt::Stopped>() => return Err(e),
             // Presse-papiers impossible à rendre ou occupé : au clavier.
             Err(e) => tracing::debug!("Paste not used: {e:#}"),
         }

@@ -115,7 +115,8 @@ pub fn place(items: &[Item], k: f32, pen: &mut Ink, paper: Option<&Paper>) -> Ve
             // Les deux dernières ne touchent plus l'élément : seulement si tout le reste couvre quelque chose d'important.
             _ => vec![above, below, right, left, (r - w, t - h - gap), (r - w, b + gap), (l, t - h * 2 - gap - 4), (l, b + gap + h + 4)],
         };
-        let screen = monitor_at((l + r) / 2, (t + b) / 2).or_else(|| paper.map(|p| (p.at.0, p.at.1, p.at.0 + p.cols * CELL, p.at.1 + p.rows * CELL)));
+        // Un essai se juge sur la feuille qu'il donne, pas sur l'écran de la machine qui le lance.
+        let screen = (!cfg!(test)).then(|| monitor_at((l + r) / 2, (t + b) / 2)).flatten().or_else(|| paper.map(|p| (p.at.0, p.at.1, p.at.0 + p.cols * CELL, p.at.1 + p.rows * CELL)));
         let kept = |(x, y): (i32, i32)| match screen {
             Some((sl, st, sr, sb)) => (x.clamp(sl + 6, (sr - w - 6).max(sl + 6)), y.clamp(st + 6, (sb - h - 6).max(st + 6))),
             None => (x, y),

@@ -22,6 +22,12 @@ pub struct Picture { pub window: isize, pub w: usize, pub h: usize, /// Dessin d
 
 pub static NOW: parking_lot::Mutex<Option<Picture>> = parking_lot::Mutex::new(None);
 
+/// Au repos : un dessin dont la fenêtre est fermée ne se retouchera plus (jusqu'à 5 Mo rendus).
+pub fn forget_closed(open: impl Fn(isize) -> bool) {
+    let mut now = NOW.lock();
+    if now.as_ref().is_some_and(|p| !open(p.window)) { *now = None; }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mode { New, Add, Replace, /// Le même dessin en mieux : seules les parties envoyées changent.
     Improve }

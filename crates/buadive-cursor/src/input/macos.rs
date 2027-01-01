@@ -35,7 +35,7 @@ pub(super) fn cursor_pos() -> Option<(i32, i32)> {
 }
 
 pub(super) fn set_cursor_pos(x: i32, y: i32) {
-    CGWarpMouseCursorPosition(point(x, y));
+    let _ = halt::act("souris rendue", || { CGWarpMouseCursorPosition(point(x, y)); Ok(()) });
 }
 
 fn point(x: i32, y: i32) -> CGPoint {
@@ -72,7 +72,9 @@ fn mouse(kind: CGEventType, button: CGMouseButton, x: i32, y: i32, clicks: i64, 
     if clicks > 0 {
         CGEvent::set_integer_value_field(event.as_deref(), CGEventField::MouseEventClickState, clicks);
     }
-    post(event, flags)
+    // Lâcher est toujours permis.
+    if matches!(kind, CGEventType::LeftMouseUp | CGEventType::RightMouseUp | CGEventType::OtherMouseUp) { return post(event, flags); }
+    halt::act("souris", || post(event, flags))
 }
 
 fn move_to(x: i32, y: i32) -> Result<()> {
@@ -179,6 +181,7 @@ impl<F: Fn() -> bool> Watch<F> {
     }
 
     fn check(&self, action: &str) -> Result<()> {
+        if !halt::valid() { bail!(halt::Stopped); }
         if (self.cancelled)() {
             bail!("{action} cancelled by user");
         }
@@ -230,6 +233,7 @@ fn focus_if_given(window: isize) {
 
 /// macOS has no public touch injection, so a tap is a click that puts the pointer back.
 pub fn window_tap(window: isize, x: i32, y: i32) -> Result<()> {
+    let _go = begin()?;
     if window == 0 || crate::screenshot::foreground_hwnd() != Some(window) {
         bail!("Target window changed before tap.");
     }
@@ -238,6 +242,7 @@ pub fn window_tap(window: isize, x: i32, y: i32) -> Result<()> {
 
 /// Clicks at `(x, y)`, then returns the pointer to where the user left it.
 pub fn mouse_click(window: isize, x: i32, y: i32, right: bool, double: bool) -> Result<()> {
+    let _go = begin()?;
     check_target(window, x, y)?;
     focus_if_given(window);
     let _restore = RestorePointer::new();
@@ -252,6 +257,7 @@ pub fn mouse_click(window: isize, x: i32, y: i32, right: bool, double: bool) -> 
 }
 
 pub fn hover_point(window: isize, x: i32, y: i32) -> Result<()> {
+    let _go = begin()?;
     check_target(window, x, y)?;
     focus_if_given(window);
     move_to(x, y)?;
@@ -315,6 +321,7 @@ pub fn mouse_drag_cancellable<F: Fn() -> bool>(
 
 /// Holds a key combination for `duration_ms`, clamped to 20..=5000. Returns the time held.
 pub fn hold_key<F: Fn() -> bool>(window: isize, combo: &str, duration_ms: u64, cancelled: F) -> Result<u64> {
+    let _go = begin()?;
     let keys = parse_keys(combo)?;
     require_access()?;
     focus_if_given(window);
@@ -492,6 +499,7 @@ pub fn draw_paced(
 }
 
 pub fn mouse_scroll(window: isize, (x, y): (i32, i32), direction: &str, ticks: i32) -> Result<()> {
+    let _go = begin()?;
     // One Windows wheel tick scrolls three lines; step one tick at a time for smooth scrolling (#58).
     let count = ticks.clamp(1, 12);
     let (vertical, horizontal) = match direction {
@@ -525,6 +533,7 @@ fn key_event(key: u16, down: bool, flags: CGEventFlags) -> Result<()> {
 
 /// Types any Unicode text, whatever the keyboard layout.
 pub fn type_unicode_text(text: &str) -> Result<()> {
+    let _go = begin()?;
     require_access()?;
     for ch in text.chars() {
         let key = match ch {
@@ -584,6 +593,7 @@ fn press_media_key(key: isize) -> Result<()> {
 }
 
 pub fn send_hotkey(combo: &str) -> Result<()> {
+    let _go = begin()?;
     if let Some(key) = media_key(&combo.trim().to_ascii_lowercase()) {
         require_access()?;
         return press_media_key(key);
@@ -700,6 +710,7 @@ pub fn foreground_window_rect() -> Option<(isize, i32, i32, i32, i32)> {
 }
 
 pub fn manage_window_hwnd(hwnd: isize, action: WindowAction) -> Result<()> {
+    let _go = begin()?;
     if hwnd == 0 {
         bail!("invalid window handle");
     }

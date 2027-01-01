@@ -468,6 +468,9 @@ fn target(text: &str) -> Option<&'static str> {
     lookup(TARGETS, without_article(text))
 }
 
+/// Le nom d'une appli, d'un site ou d'un dossier connu.
+pub(crate) fn known_target(text: &str) -> Option<&'static str> { target(text) }
+
 /// « Réduis la fenêtre d'Opera », « agrandis Discord » : l'action et le nom de la fenêtre.
 pub fn window_command(raw: &str) -> Option<(&'static str, &'static str)> {
     let text = request(raw);

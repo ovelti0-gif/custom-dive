@@ -16,7 +16,14 @@ mod platform;
 #[path = "apps/linux.rs"]
 mod platform;
 
-use platform::shell_execute;
+/// Tout ce qui s'ouvre passe ici, sauf la navigation privée : un arrêt le refuse.
+fn shell_execute(target: &str, args: Option<&str>) -> Result<()> {
+    buadive_core::halt::check("ouvrir")?;
+    buadive_core::zones::path(target)?;
+    if !target.contains(['/', '\\']) { buadive_core::zones::app(target)?; }
+    if let Some(a) = args { for w in a.split('"') { buadive_core::zones::path(w)?; } }
+    platform::shell_execute(target, args)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InstalledApp {
@@ -145,6 +152,14 @@ impl AppCatalog {
         Ok(format!("Launched '{}'", q))
     }
 
+    /// Montre un fichier dans son dossier.
+    pub fn reveal(file: &std::path::Path) -> anyhow::Result<()> {
+        #[cfg(windows)]
+        return platform::reveal(file);
+        #[cfg(not(windows))]
+        { let _ = file; anyhow::bail!("not available here") }
+    }
+
     pub fn open_url(url: &str) -> Result<String> {
         let normalized = normalize_url(url)?;
         shell_execute(&normalized, None)?;
@@ -156,6 +171,7 @@ impl AppCatalog {
     /// games already completed in the user's primary browser.
     pub fn open_url_incognito(url: &str) -> Result<String> {
         let normalized = normalize_incognito_url(url)?;
+        buadive_core::halt::check("ouvrir")?;
         if let Some(label) = platform::open_private(&normalized)? {
             return Ok(format!("Opened {} in {}", normalized, label));
         }
@@ -219,6 +235,7 @@ impl AppCatalog {
         max_results: usize,
         sort_newest: bool,
     ) -> Result<(PathBuf, Vec<FileEntry>)> {
+        if let Some(p) = raw_path { buadive_core::zones::path(p)?; buadive_core::zones::path(&Self::resolve_known_path(p).to_string_lossy())?; }
         let root = Self::resolve_known_path(raw_path.unwrap_or("Desktop"));
         if !root.exists() {
             return Err(anyhow!("directory not found: {}", root.display()));
@@ -251,6 +268,8 @@ impl AppCatalog {
     }
 
     pub fn read_file_preview(raw_path: &str, max_chars: usize) -> Result<String> {
+        buadive_core::zones::path(raw_path)?;
+        buadive_core::zones::path(&Self::resolve_known_path(raw_path).to_string_lossy())?;
         let resolved = Self::resolve_known_path(raw_path);
         let bytes = std::fs::read(&resolved)
             .with_context(|| format!("failed to read {}", resolved.display()))?;
@@ -543,8 +562,8 @@ mod tests {
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
             ),
             (
-                "x-apple.systempreferences:com.apple.preference.notifications?id=com.buadive.app",
-                "x-apple.systempreferences:com.apple.preference.notifications?id=com.buadive.app",
+                "x-apple.systempreferences:com.apple.preference.notifications?id=com.customdive.app",
+                "x-apple.systempreferences:com.apple.preference.notifications?id=com.customdive.app",
             ),
             (
                 "x-apple.systempreferences:com.apple.WiFi-Settings.extension",
@@ -727,7 +746,7 @@ mod tests {
             "x-apple.systempreferences:",
             "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
             "X-APPLE.SYSTEMPREFERENCES:com.apple.preference.security?Privacy_ScreenCapture",
-            "x-apple.systempreferences:com.apple.preference.notifications?id=com.buadive.app",
+            "x-apple.systempreferences:com.apple.preference.notifications?id=com.customdive.app",
             "https://example.com",
             "https://linear.app",
             "mailto:alice@example.com",

@@ -20,8 +20,8 @@ pub enum Place { Desktop, Documents, Downloads, Pictures }
 
 struct Heads { time: Vec<Pattern>, date: Vec<(Pattern, i64)> }
 static H: LazyLock<Heads> = LazyLock::new(|| Heads {
-    time: ["[c est|dis moi|tu peux me dire] [il est] (quelle heure|quel heure) [il est|est il|qu il est|c est] [la|maintenant|actuellement]", "(il est|t as|tu as) (quelle heure|l heure) [la|maintenant]", "(donne|dis) moi l heure", "what time is it [now|right now]", "what s the time"].iter().map(|p| Pattern::new(p)).collect(),
-    date: [("(on est|c est|nous sommes) (quel jour|le combien|quelle date) [aujourd hui]", 0), ("(quel jour|quelle date) [on est|sommes nous|est on|c est] [aujourd hui]", 0), ("(quelle est la date|c est quoi la date|donne moi la date) [d aujourd hui|du jour]", 0), ("(on sera|c est|on est) (quel jour|le combien) demain", 1), ("(what day is it|what s the date|what is the date|what s today s date) [today]", 0)].iter().map(|(p, d)| (Pattern::new(p), *d)).collect(),
+    time: ["[c est|dis moi|tu peux me dire] [il est] (quelle heure|quel heure) [il est|est il|qu il est|c est] [la|maintenant|actuellement]", "(il est|t as|tu as) (quelle heure|l heure) [la|maintenant]", "(donne|dis) moi l heure", "what time is it [now|right now]", "(what s|what is) the time [now|right now]", "(tell|give) me [what] [the] time [it is]", "do you (have|know) (the time|what time it is)"].iter().map(|p| Pattern::new(p)).collect(),
+    date: [("(on est|c est|nous sommes) (quel jour|le combien|quelle date) [aujourd hui]", 0), ("(quel jour|quelle date) [on est|sommes nous|est on|c est] [aujourd hui]", 0), ("(quelle est la date|c est quoi la date|donne moi la date) [d aujourd hui|du jour]", 0), ("(on sera|c est|on est) (quel jour|le combien) demain", 1), ("(what s|what is) (the date|the day) tomorrow", 1), ("what day is [it] tomorrow", 1), ("(what day is it|what is today|what s today|what day is today|what day is this|what s the date|what is the date|what s today s date|what is today s date) [today]", 0)].iter().map(|(p, d)| (Pattern::new(p), *d)).collect(),
 });
 
 pub fn hear(raw: &str) -> Option<Fact> {
@@ -81,12 +81,12 @@ fn sum(raw: &str) -> Option<Fact> {
         match w.last_mut() { Some(l) if digits && !l.is_empty() && l.bytes().all(|b| b.is_ascii_digit()) => l.push_str(x), _ => w.push(x.into()) }
     }
     let mut w: Vec<&str> = w.iter().map(String::as_str).collect();
-    const HEAD: &[&str] = &["combien font", "combien fait", "combien ca fait", "ca fait combien", "c est combien", "combien c est", "calcule moi", "calcule", "calcul", "quel est le resultat de", "how much is", "what is", "what s", "calculate"];
+    const HEAD: &[&str] = &["combien font", "combien fait", "combien ca fait", "ca fait combien", "c est combien", "combien c est", "calcule moi", "calcule", "calcul", "quel est le resultat de", "how much is", "what is", "what s", "how much s", "calculate", "work out"];
     const TAIL: &[&str] = &["ca fait combien", "ca donne quoi", "font combien", "fait combien", "egal combien", "c est combien", "combien ca fait", "s il te plait", "egal"];
     let mut asks = false;
     for h in HEAD { let h: Vec<&str> = h.split(' ').collect(); if w.starts_with(&h) { w.drain(..h.len()); asks = true; break; } }
     for h in TAIL { let h: Vec<&str> = h.split(' ').collect(); if w.ends_with(&h) { w.truncate(w.len() - h.len()); asks = true; break; } }
-    let op = |s: &str| match s { "plus" => Some('+'), "moins" | "minus" => Some('-'), "fois" | "x" | "times" => Some('×'), "divise" | "divided" | "sur" => Some('÷'), _ => None };
+    let op = |s: &str| match s { "plus" => Some('+'), "moins" | "minus" => Some('-'), "fois" | "x" | "times" => Some('×'), "divise" | "divided" | "over" | "sur" => Some('÷'), _ => None };
     let mut i = 0;
     let mut take = |w: &[&str]| -> Option<f64> { let n = number(w.get(i)?)?; i += 1; Some(n) };
     let first = take(&w)?;

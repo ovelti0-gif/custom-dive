@@ -59,9 +59,23 @@ pub enum Daily {
     Top(super::top::Top),
     /// Ce que Sky apprend toute seule.
     Learned(super::learned::Learned),
+    /// Pendant un arrêt : questions, « reprends », « laisse tomber ». Et le journal, à tout moment.
+    Mission(crate::mission::heard::Ask),
+    /// Le niveau d'autonomie et les autorisations retenues.
+    Trust(crate::trust::Said),
+    /// Les interdits : dossiers et applis.
+    Zone(crate::zones::heard::Ask),
     /// Travaux en fond, points, dernier message, sites préférés.
     Work(super::work::Work),
     Volume(super::volume::Volume),
+    /// Ce qui est surveillé en fond.
+    Watching(super::watching::Watching),
+    /// Répondre à quelqu'un à sa place.
+    Replies(crate::replies::heard::Said),
+    /// Dictée, textes à soi, historique copié, un moment d'une vidéo.
+    Extra(super::extras::Extra),
+    /// Sa propre apparence.
+    Style(crate::style::heard::Said),
     /// L'heure, un calcul, un nouveau dossier.
     Fact(super::facts::Fact),
 }
@@ -135,9 +149,9 @@ impl<'a> Phrase<'a> {
     pub(super) fn trim(&mut self) {
         loop {
             let before = self.w.len();
-            let n = self.at(0, FILLERS);
+            let n = self.at(0, FILLERS).max(self.at(0, crate::english::FILLERS));
             if n > 0 && n < self.w.len() { self.w.drain(..n); }
-            for t in TRAILERS {
+            for t in TRAILERS.iter().chain(crate::english::TRAILERS) {
                 let n = t.split(' ').count();
                 if self.w.len() > n && self.at(self.w.len() - n, &[t]) == n { let keep = self.w.len() - n; self.w.truncate(keep); }
             }
@@ -183,13 +197,14 @@ const BESIDE: &[&str] = &["cote a cote", "l un a cote de l autre", "les uns a co
 const SYSTEM_MODES: &[&str] = &[
     "sombre", "clair", "nuit", "jour", "avion", "veille", "plein", "cinema", "theatre", "silencieux", "incognito", "prive", "navigation", "muet", "sans",
     "economie", "performance", "performances", "tablette", "lecture", "auto", "automatique", "vocal", "ne", "hors", "expert", "normal", "edition", "developpeur",
-    "paysage", "portrait", "aleatoire", "repetition", "dark", "light", "pause", "d", "de", "du", "des", "2", "3", "4", "deux", "trois", "quatre",
+    "paysage", "portrait", "aleatoire", "repetition", "dark", "light", "airplane", "flight", "night", "sleep", "focus", "private", "silent", "theater", "reader", "reading", "safe", "battery", "power", "tablet", "fullscreen", "full", "developer", "quiet", "pause", "d", "de", "du", "des", "2", "3", "4", "deux", "trois", "quatre",
 ];
 /// Mots qui montrent qu'une liste est en fait une demande plus riche : Claude s'en charge.
 const RICH: &[&str] = &[
     "sur", "dans", "quand", "si", "pour", "sans", "qui", "que", "avec", "video", "videos", "playlist", "chanson", "musique", "son", "film", "serie", "apres", "avant",
     "volume", "ecris", "envoie", "message", "mail", "achete", "supprime", "tape", "cherche", "recherche", "clique", "joue", "demain", "parce", "mais", "non", "pas",
     "fichier", "document", "fenetre", "onglet", "derniere", "dernier", "dis", "reponds", "dessine", "est", "c", "je", "tu", "il", "elle", "tout", "tous", "toutes", "ca",
+    "with", "that", "when", "if", "without", "song", "music", "movie", "picture", "file", "window", "tab", "write", "send", "buy", "search", "find", "about", "from", "off", "broken", "not", "is", "i", "you", "it", "everything",
 ];
 const SECRET: &[&str] = &["mot de passe", "code secret", "code pin", "password", "code de verification"];
 
@@ -199,10 +214,10 @@ fn verb(w: &str) -> &str {
 
 /// « à gauche », « en haut à droite » : la place, et sa longueur.
 fn place(p: &Phrase, i: usize) -> Option<(&'static str, usize)> {
-    [("haut gauche", &["en haut a gauche", "haut gauche", "en haut gauche"][..]), ("haut droite", &["en haut a droite", "haut droite", "en haut droite"]),
-        ("bas gauche", &["en bas a gauche", "bas gauche", "en bas gauche"]), ("bas droite", &["en bas a droite", "bas droite", "en bas droite"]),
-        ("gauche", &["a gauche", "sur la gauche", "gauche", "a gauche de l ecran"]), ("droite", &["a droite", "sur la droite", "droite", "a droite de l ecran"]),
-        ("haut", &["en haut", "en haut de l ecran"]), ("bas", &["en bas", "en bas de l ecran"])]
+    [("haut gauche", &["en haut a gauche", "haut gauche", "en haut gauche", "in the top left", "on the top left", "top left"][..]), ("haut droite", &["en haut a droite", "haut droite", "en haut droite", "in the top right", "on the top right", "top right"]),
+        ("bas gauche", &["en bas a gauche", "bas gauche", "en bas gauche", "in the bottom left", "on the bottom left", "bottom left"]), ("bas droite", &["en bas a droite", "bas droite", "en bas droite", "in the bottom right", "on the bottom right", "bottom right"]),
+        ("gauche", &["a gauche", "sur la gauche", "gauche", "a gauche de l ecran", "on the left", "to the left", "on the left side"]), ("droite", &["a droite", "sur la droite", "droite", "a droite de l ecran", "on the right", "to the right", "on the right side"]),
+        ("haut", &["en haut", "en haut de l ecran", "at the top", "on top"]), ("bas", &["en bas", "en bas de l ecran", "at the bottom"])]
         .into_iter().map(|(name, says)| (name, p.at(i, says))).filter(|(_, n)| *n > 0).max_by_key(|(_, n)| *n)
 }
 
@@ -220,7 +235,7 @@ fn items(p: &Phrase, from: usize, to: usize, closing: bool) -> Option<Vec<Said>>
             if OPEN.contains(&v) { close = false; i += 1; continue; }
             if let Some((name, n)) = place(p, i) { spot = Some(name); i += n; continue; }
             let n = p.at(i, &["moi", "m", "me", "aussi", "le", "la", "les", "l", "un", "une", "mon", "ma", "mes", "application", "appli", "app", "logiciel", "site",
-                "page", "du", "de", "d", "et", "puis", "ensuite", "plus", "and", "then", "juste", "seulement", "que", "uniquement", "en plus", "egalement", "tu", "tu m", "the"]);
+                "page", "du", "de", "d", "et", "puis", "ensuite", "plus", "and", "then", "juste", "seulement", "que", "uniquement", "en plus", "egalement", "tu", "tu m", "the", "my", "a", "an"]);
             if n == 0 { break; }
             i += n;
         }
@@ -260,7 +275,7 @@ fn spread(items: &mut [Said]) {
 
 /// Le nom d'une routine à cette place, et où il finit.
 fn name(p: &Phrase, from: usize, known: &[String]) -> Option<(String, usize)> {
-    let mut i = from + p.at(from, &["qui s appelle", "qui s appellera", "appele", "appelee", "nomme", "nommee", "du nom de"]);
+    let mut i = from + p.at(from, &["qui s appelle", "qui s appellera", "appele", "appelee", "nomme", "nommee", "du nom de", "called", "named"]);
     i += p.at(i, &["mode", "routine"]);
     // Un nom déjà connu gagne, même long.
     let best = known.iter().filter_map(|k| {
@@ -272,7 +287,7 @@ fn name(p: &Phrase, from: usize, known: &[String]) -> Option<(String, usize)> {
     while i < p.w.len() && i - start < 4 {
         let v = verb(&p.w[i].f);
         let ends = [OPEN, CLOSE, ADD, REMOVE, REPLACE].iter().any(|l| l.contains(&v))
-            || p.at(i, &["avec", "c est", "ca", "et", "mais", "sans", "s il te plait", "stp", "je", "tu", "qui", "que", "il", "elle", "faut", "comme", "en", "par", "a", "ce", "on", "maintenant", "m", "alors", "du coup"]) > 0;
+            || p.at(i, &["avec", "c est", "ca", "et", "mais", "sans", "s il te plait", "stp", "je", "tu", "qui", "que", "il", "elle", "faut", "comme", "en", "par", "a", "ce", "on", "maintenant", "m", "alors", "du coup", "with", "that", "and", "is"]) > 0;
         if ends { break; }
         i += 1;
         if p.w[i - 1].stop { break; }
@@ -290,30 +305,31 @@ static HEADS: LazyLock<Heads> = LazyLock::new(|| {
         list: all(&[
             "[c est] (quoi|quels sont|quelles sont|liste|montre|affiche|donne|dis) [moi] [toutes|tous] (mes|les|tes) [differents|differentes] (modes|routines)",
             "(quels|quelles) (modes|routines) [est ce que] (j ai|tu as|t as|tu connais|on a)",
+            "(what are|show|show me|list|tell me|which are) [all] [my|the|your] (modes|routines)", "(what|which) (modes|routines) do i have",
             "(j ai|tu as|t as|tu connais) (quoi|quels|quelles) [comme] (modes|mode|routines|routine)",
         ]),
-        show: all(&[
+        show: all(&["(what s|what is) in [the|my] (mode|routine)", "(show|show me|what does) [the|my] (mode|routine)",
             "(il y a|y a|t as|tu as|tu mets) quoi (dans|pour) [le|la|mon|ma] (mode|routine)",
             "[qu est ce qu|qu est ce que] (il y a|y a|j ai mis|tu ouvres|ouvre|fait) [dans|pour] [le|la|mon|ma] (mode|routine)",
             "(c est quoi|que fait|que contient|montre|rappelle|relis) [moi] [le contenu du] [le|la|mon|ma] (mode|routine)",
         ]),
-        define: all(&[
+        define: all(&["(for|in) [the|my|a] [new] (mode|routine)",
             "(pour|dans|sur) [le|la|mon|ma|un] [nouveau|nouvelle] (mode|routine)",
             "(quand|lorsque|des que|si) je [te] (dis|dirai|dit)",
         ]),
-        create: all(&[
+        create: all(&["(create|make|set up|add|build) [me] [a|the|my] [new] (mode|routine)",
             "(cree|creer|fais|fait|prepare|invente|ajoute|configure|parametre|programme) [moi] [un|une|le|la] [nouveau|nouvelle] (mode|routine)",
             "(nouveau|nouvelle|un nouveau|une nouvelle) (mode|routine)",
         ]),
-        launch: all(&["[lance|relance|mets|met|remets|active|actives|demarre|ouvre|passe|bascule|go|start|launch|open|execute|on passe|on est] [moi|toi] [en|au|sur|le|la|mon|ma|the] (mode|routine)"]),
+        launch: all(&["[lance|relance|mets|met|remets|active|actives|demarre|ouvre|passe|bascule|go|start|launch|open|execute|on passe|on est] [moi|toi] [en|au|sur|le|la|mon|ma|the] (mode|routine)", "(turn on|activate|switch to|go into|start up) [the|my] (mode|routine)"]),
         save: all(&[
             "(enregistre|enregistrer|sauvegarde|sauvegarder|retiens|garde|memorise|save) [moi] [tout] (ce qui est ouvert|ce que j ai d ouvert|ce que j ai ouvert|ce qu il y a d ouvert|mes applis ouvertes|mes applications ouvertes|mes fenetres|les fenetres ouvertes|les applis ouvertes) [en ce moment|actuellement|la|maintenant] [comme|dans|pour|sous|en|sous le nom|en tant que] [le|la|mon|ma|un|une] [nouveau|nouvelle] [mode|routine]",
         ]),
-        delete: all(&["(supprime|efface|oublie|enleve|retire|delete) [moi] [completement] [le|la|mon|ma] (mode|routine)"]),
+        delete: all(&["(supprime|efface|oublie|enleve|retire|delete|remove|forget) [moi] [completement] [le|la|mon|ma|the|my] (mode|routine)"]),
         restore: all(&["(remets|remet|retablis|restaure|recupere|rends moi|restore) [moi] [le|la|mon|ma|the|my] (mode|routine)"]),
         rename: all(&["(renomme|rebaptise) [le|la|mon|ma] (mode|routine)", "(change|modifie) le nom (du|de la|de mon|de ma) (mode|routine)"]),
         inside: all(&["(a|au|dans|sur|pour|du|de|de la|des) [le|la|l|mon|ma] (mode|routine)"]),
-        split: all(&[
+        split: all(&["(split|divide|cut) [the|my] (screen|display) (in|into) (2|3|4|two|three|four|half) [parts|pieces|windows|sections]",
             "[mets|met|passe|affiche|fais|fait|ouvre|montre|lance|active] [toi|moi|nous|l ecran|mon ecran|tout] [en|une|la|le] (vue|ecran|mode) en (2|3|4|deux|trois|quatre) [parties|cases|morceaux|fenetres|colonnes]",
             "(coupe|divise|separe|partage|split|decoupe) [moi] (l ecran|mon ecran|ecran|the screen) en (2|3|4|deux|trois|quatre) [parties|cases|morceaux|fenetres]",
         ]),
@@ -323,7 +339,7 @@ static HEADS: LazyLock<Heads> = LazyLock::new(|| {
 
 fn head(list: &[Pattern], words: &[&str]) -> Option<usize> { list.iter().filter_map(|p| p.walk(words).0).max() }
 fn number(words: &[&str]) -> Option<usize> {
-    words.iter().find_map(|w| match *w { "2" | "deux" => Some(2), "3" | "trois" => Some(3), "4" | "quatre" => Some(4), _ => None })
+    words.iter().find_map(|w| match *w { "2" | "deux" | "two" | "half" => Some(2), "3" | "trois" | "three" => Some(3), "4" | "quatre" | "four" => Some(4), _ => None })
 }
 
 /// La phrase commence comme une demande d'ici : ne rien lancer avant d'avoir tout entendu.
@@ -340,7 +356,7 @@ pub fn starts(raw: &str, known: &[String]) -> bool {
     if heads.iter().flat_map(|l| l.iter()).any(|pat| { let (end, more) = pat.walk(&words); end.is_some() || (more && !vague) }) { return true; }
     let said = words.join(" ");
     if known.iter().any(|k| { let f: String = k.chars().map(fold_char).collect(); f == said || (said.len() >= 3 && f.starts_with(&said)) }) { return true; }
-    super::phrases::starts(&words) || super::work::starts(&words)
+    super::phrases::starts(&words) || super::work::starts(&words) || super::watching::starts(&words)
 }
 
 pub fn parse(raw: &str, known: &[String], waiting: Option<&Waiting>) -> Option<Daily> {
@@ -431,9 +447,11 @@ fn tile(raw: &str) -> Option<Daily> {
         if i >= p.w.len() { return Some(Tile { count, items: vec![] }); }
         return tiles(&p, i, p.w.len(), count, true);
     }
-    const PUT: &[&str] = &["range", "place", "colle"];
+    const PUT: &[&str] = &["range", "place", "colle", "put", "arrange", "snap"];
     let from = p.at(0, PUT);
     if from == 0 && !OPEN.contains(&verb(&p.w.first()?.f)) { return None; }
+    // « Put a cat on the left » parle d'une image, pas d'une fenêtre.
+    if from > 0 && p.at(from, &["a", "an", "some", "it", "this", "that", "them"]) > 0 { return None; }
     let beside = p.take(BESIDE);
     if beside { p.also(&["avec", "et avec", "avec aussi"]); }
     // Le nombre se dit à la fin : « mets Discord, Spotify et YouTube en 3 ».
@@ -505,7 +523,43 @@ fn answer(raw: &str, p: &Phrase, w: &Waiting) -> Option<Daily> {
     }
 }
 
+/// En anglais le nom vient avant : « start my work mode », « delete the evening routine ».
+/// Lancer, montrer ou supprimer : seulement un nom qui existe, « turn on dark mode » parle de Windows. Créer : tout nom qui n'est pas un réglage.
+fn turned(p: &Phrase, known: &[String]) -> Option<Daily> {
+    let words = p.words();
+    let end = words.len();
+    let at = (1..end).find(|i| matches!(words[*i], "mode" | "routine"))?;
+    let verb = [("start", 0), ("launch", 0), ("open", 0), ("run", 0), ("activate", 0), ("turn on", 0), ("switch to", 0), ("go into", 0), ("show me", 1), ("show", 1), ("delete", 2), ("remove", 2), ("create", 3), ("make", 3), ("set up", 3), ("restore", 4)]
+        .into_iter().map(|(v, k)| (p.at(0, &[v]), k)).max_by_key(|(n, _)| *n).filter(|(n, _)| *n > 0);
+    let from = verb.map_or(0, |v| v.0);
+    let from = from + p.at(from, &["me a", "me the", "my", "the", "a", "a new", "me a new"]);
+    if from >= at || at - from > 3 { return None; }
+    let said = p.text(from, at).to_lowercase();
+    let old = known.iter().find(|k| sound_key(k) == sound_key(&said)).cloned();
+    let done = at + 1 == end;
+    match (verb.map(|v| v.1), old) {
+        (Some(0) | None, Some(name)) if done => Some(Launch { name, without: vec![], plus: vec![], today: false }),
+        (Some(1), Some(name)) if done => Some(Show { name }),
+        (Some(2), Some(name)) if done => Some(Delete { name }),
+        (Some(4), Some(name)) if done => Some(Restore { name }),
+        (Some(3), old) => {
+            let i = at + 1 + p.at(at + 1, &["with", "that opens", "and add"]);
+            if SYSTEM_MODES.contains(&words[from]) || i == at + 1 && !done { return None; }
+            let items = if i < end { items(p, i, end, false)? } else { vec![] };
+            Some(Define { name: old.unwrap_or(said), items, more: false, today: false })
+        }
+        // « Work mode is Opera and Discord »
+        (None, old) if words.get(at + 1) == Some(&"is") && at + 2 < end && !SYSTEM_MODES.contains(&words[from]) => {
+            let items = items(p, at + 2, end, false)?;
+            // « Game mode is broken » n'est pas une liste : il en faut deux, ou un nom déjà connu.
+            (items.len() > 1).then(|| Define { name: old.unwrap_or(said), items, more: false, today: false })
+        }
+        _ => None,
+    }
+}
+
 fn routine(p: &mut Phrase, known: &[String], today: bool) -> Option<Daily> {
+    if let Some(d) = turned(p, known) { return Some(d); }
     let h = &*HEADS;
     let named_mode = p.w.iter().any(|w| MODE.contains(&w.f.as_str()));
     let beside = named_mode && p.take(BESIDE);
@@ -556,7 +610,7 @@ fn routine(p: &mut Phrase, known: &[String], today: bool) -> Option<Daily> {
     }
     if let Some(i) = head(&h.create, &words) {
         let (name, to) = name(p, i, known)?;
-        let to = to + p.at(to, &["avec", "qui ouvre", "qui m ouvre", "qui lance"]);
+        let to = to + p.at(to, &["with", "that opens", "avec", "qui ouvre", "qui m ouvre", "qui lance"]);
         if to >= end { return Some(Define { name, items: vec![], more: false, today }); }
         let mut list = items(p, p.skip(to), end, false)?;
         if beside { spread(&mut list); }
@@ -588,8 +642,8 @@ fn routine(p: &mut Phrase, known: &[String], today: bool) -> Option<Daily> {
     if to < end {
         // Une phrase ordinaire peut commencer par ce nom : « travail terminé ».
         if !exists { return None; }
-        let minus = p.at(to, &["sans", "mais sans", "mais pas"]);
-        let more = p.at(to, &["avec", "mais avec", "et aussi", "avec aussi", "plus", "et ouvre", "et ouvre aussi"]);
+        let minus = p.at(to, &["sans", "mais sans", "mais pas", "without", "but without"]);
+        let more = p.at(to, &["avec", "mais avec", "et aussi", "avec aussi", "plus", "et ouvre", "et ouvre aussi", "with", "and open"]);
         if minus > 0 { without = items(p, to + minus, end, false)?; }
         else if more > 0 { plus = items(p, to + more, end, false)?; }
         else { return None; }

@@ -24,6 +24,9 @@ fn line(text: &str, stay: Duration) {
 /// Avancement discret : secondes restantes et part faite (0 à 1). Le nouveau panneau l'affichera ; d'ici là « tu fais quoi ? » le dit.
 pub fn progress(_text: &str, _left: Option<u64>, _part: Option<f32>) {}
 
+/// L'arrêt : toujours affiché, quels que soient les réglages, et assez longtemps pour être lu.
+pub fn halted(text: &str) { work::shown(text); line(text, buadive_cursor::reading_time(text).max(Duration::from_secs(8))); }
+
 /// Une phrase courte sous l'action en cours, sans la cacher ni l'arrêter.
 pub fn reply(text: &str) {
     let text = text.trim();

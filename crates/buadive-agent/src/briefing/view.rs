@@ -22,7 +22,7 @@ impl Live {
         let live = Arc::new(Self { point: Mutex::new(point), version: AtomicU64::new(1), closed: AtomicBool::new(false), progress: Mutex::new((String::new(), 0.)), stop: Mutex::new(None), token: uuid::Uuid::new_v4().simple().to_string(), port: l.local_addr()?.port() });
         *CURRENT.lock() = Some(live.clone());
         buadive_core::daily::work::set_point(true);
-        tokio::spawn(serve(l, live.clone()));
+        buadive_core::halt::spawn(serve(l, live.clone()));
         Ok(live)
     }
     pub fn url(&self) -> String { format!("http://127.0.0.1:{}/{}/", self.port, self.token) }
@@ -42,7 +42,7 @@ async fn serve(l: TcpListener, live: Arc<Live>) {
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     loop {
         tokio::select! {
-            got = l.accept() => match got { Ok((s, _)) => { tokio::spawn(answer(s, live.clone())); } Err(_) => tokio::time::sleep(Duration::from_millis(100)).await },
+            got = l.accept() => match got { Ok((s, _)) => { buadive_core::halt::spawn(answer(s, live.clone())); } Err(_) => tokio::time::sleep(Duration::from_millis(100)).await },
             _ = tick.tick() => if live.closed.load(SeqCst) { return },
         }
     }
@@ -96,7 +96,7 @@ pub fn show(live: &Arc<Live>) {
     let fallback = url.clone();
     let made = glass::Glass::open_light(vec![pane], url.clone(), move |e| match e {
         // Le lien vient d'une page web : mêmes règles qu'à l'affichage.
-        glass::Event::Link(raw) => if let Some((url, _)) = crate::board::clean::link(&raw) { let _ = AppCatalog::open_url(&url); },
+        glass::Event::Link(raw) => if let Some((url, _)) = crate::board::clean::link(&raw) { let _ = buadive_core::halt::by_hand(|| AppCatalog::open_url(&url)); },
         glass::Event::Closed(_) => if let Some(l) = weak.upgrade() { l.close(); },
         glass::Event::Failed(why) => { tracing::warn!("Briefing window: {why}"); let _ = AppCatalog::open_url(&fallback); }
         glass::Event::Moved(..) => {}

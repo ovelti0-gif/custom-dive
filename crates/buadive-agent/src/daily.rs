@@ -1,5 +1,6 @@
 //! Exécute les demandes du quotidien comprises sans Claude : routines, vraies fenêtres côte à côte...
 //! Une routine ouvre ou ferme des applis et des pages. Elle ne peut rien faire d'autre.
+use buadive_core::halt;
 use buadive_core::sayf;
 use crate::harness::AgentHarness;
 use crate::tiles::{self, Target};
@@ -7,6 +8,8 @@ use crate::{alerts, gaming, perf, sound};
 use buadive_core::daily::routines::{self, describe, Item, Routine, Routines};
 use buadive_core::daily::learned::Learned;
 use buadive_core::daily::top::{self, Top};
+use buadive_core::daily::watching::Watching;
+use buadive_core::daily::extras::Extra;
 use buadive_core::daily::work::{self, Work};
 use buadive_core::persona::say;
 use buadive_core::sites::Sites;
@@ -38,31 +41,61 @@ pub fn spawn(rt: &tokio::runtime::Handle, harness: AgentHarness, config: Arc<RwL
     let me = Helper { harness, config };
     me.take_older_rules();
     work::on_stop(crate::jobs::stop_all);
+    crate::halting::install();
     refresh(&Routines::load());
     let choices = daily::Choices::load();
     daily::set_journal(choices.journal);
     me.alerts(choices.alertes);
+    let (hub, cfg, excluded) = (me.harness.hub.clone(), me.config.clone(), me.config.clone());
+    crate::background::start(crate::background::Ways {
+        // Jamais par-dessus sa phrase, une réponse ou une action en cours, ni pendant un jeu.
+        quiet: Box::new({ let hub = hub.clone(); move || !hub.task_active() && !hub.speaking() && !halt::frozen() && !buadive_cursor::game_running() }),
+        show: Box::new(move |text| { work::shown(text); if cfg.read().shows_answers_on_screen() { buadive_cursor::show_caption(text, buadive_cursor::reading_time(text).max(Duration::from_secs(6))); } }),
+        message: Box::new({ let hub = me.harness.hub.clone(); move |app: &str| {
+            let ask = crate::as_him::request(&buadive_core::replies::Right { person: String::new(), app: app.into() });
+            hub.send(SteerEvent::text_final(&ask, ask.split_whitespace().count()));
+        } }),
+        excluded: Box::new(move |program, title| excluded.read().is_app_excluded(program, title)),
+    });
     let (side, handle) = (me.config.clone(), rt.clone());
     daily::talk::on_voice(move || { let cfg = side.read().clone(); handle.spawn(crate::aside::warm(cfg)); });
     let mut orders = me.harness.hub.subscribe_daily();
     rt.spawn(async move {
         loop {
-            let text = match orders.recv().await {
+            let said = match orders.recv().await {
                 Ok(t) => t,
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(_) => return,
             };
+            let text = said.text;
+            // Tout est figé en attendant : comprendre d'abord.
+            if said.unsure {
+                let me = me.clone();
+                buadive_core::halt::spawn(async move { let cfg = me.config.read().clone(); buadive_core::persona::note_language(&text); crate::halting::meaning(&me.harness, cfg, &text).await });
+                continue;
+            }
+            // Dit avant un arrêt : trop tard.
+            if said.stops != halt::stops() { continue; }
             let Some(order) = daily::understand(&text) else {
                 // Dit pendant une action, sans la changer : une petite réponse à côté.
                 let me = me.clone();
-                tokio::spawn(async move { let cfg = me.config.read().clone(); buadive_core::persona::note_language(&text); crate::aside::hear(&me.harness, cfg, &text).await });
+                buadive_core::halt::spawn(async move { let cfg = me.config.read().clone(); buadive_core::persona::note_language(&text); crate::aside::hear(&me.harness, cfg, &text).await });
                 continue;
             };
             // Dans l'ordre : « enlève le deuxième » suit « ouvre Discord ».
             if let Daily::Top(step) = &order { me.top(step).await; continue; }
+            // Une phrase dictée après l'autre, même quand elles arrivent vite.
+            if let Daily::Extra(Extra::Dictated(_) | Extra::Unsay | Extra::Dictate(_)) = &order {
+                let Ok(right) = halt::open(said.stops) else { continue };
+                if let Say(t) | Private(t) = halt::under(right, me.act(&text, order)).await { me.say(&t); }
+                continue;
+            }
+            // Une question ne rouvre rien : elle se traite sans avoir le droit d'agir. Un ordre reçoit un numéro neuf.
+            let talks = matches!(&order, Daily::Style(_) | Daily::Mission(_) | Daily::Zone(_) | Daily::Trust(_) | Daily::Fact(_)) || matches!(&order, Daily::Watching(w) if *w != Watching::Show) || matches!(&order, Daily::Work(w) if quick(w));
+            let right = if talks { halt::order() } else { match halt::open(said.stops) { Ok(o) => o, Err(_) => continue } };
             let me = me.clone();
             // Une réponse lente ne bloque pas la demande suivante.
-            tokio::spawn(async move { me.answer(&text, order).await });
+            tokio::spawn(halt::under(right, async move { me.answer(&text, order).await }));
         }
     });
 }
@@ -102,6 +135,9 @@ impl Helper {
     async fn answer(&self, text: &str, order: Daily) {
         buadive_core::persona::note_language(text);
         // L'état, le dernier message, un arrêt : tout de suite, sans attendre la tâche en cours.
+        if let Daily::Trust(said) = order { return self.say(&crate::permit::said(said, &self.config)); }
+        if let Daily::Zone(ask) = order { return self.say(&crate::halting::zone(ask)); }
+        if let Daily::Mission(ask) = order { if let Some(t) = crate::halting::answer(&self.harness, ask) { self.say(&t); } return; }
         if let Daily::Work(order) = &order && quick(order) { return match self.work(text, order.clone()).await { Say(t) | Private(t) => self.say(&t), Claude(t) => self.harness.hub.send(SteerEvent::text_final(&t, t.split_whitespace().count())), Quiet => {} }; }
         // Le début de la phrase avait pu réveiller Claude : il s'arrête d'abord.
         for _ in 0..40 {
@@ -110,6 +146,23 @@ impl Helper {
         }
         // La liste « à mon top » ne touche à rien et n'interrompt rien.
         if let Daily::Top(step) = &order { return self.top(step).await; }
+        if let Daily::Style(s) = order { let t = crate::look::said(s); return self.say(&t); }
+        if let Daily::Replies(s) = order {
+            let (text, ask) = crate::as_him::said(s);
+            if !text.is_empty() { self.say(&text); }
+            if let Some(ask) = ask { self.harness.hub.send(SteerEvent::text_final(&ask, ask.split_whitespace().count())); }
+            return;
+        }
+        if let Daily::Watching(order) = order {
+            if order != Watching::Show { let t = halt::blocking(move || crate::background::answer(order)).await.unwrap_or_default(); return self.say(&t); }
+            let done = match crate::background::shown() {
+                Some(crate::background::notice::Open::Window(h)) => self.harness.executor.focus_hwnd(h).is_ok(),
+                Some(crate::background::notice::Open::File(f)) => buadive_cursor::AppCatalog::reveal(&f).is_ok(),
+                _ => false,
+            };
+            if !done { self.say(buadive_core::persona::say("Je n'arrive plus à l'ouvrir : la fenêtre ou le fichier n'est plus là.", "I can't open it any more: the window or file is gone.")); }
+            return;
+        }
         if let Daily::Fact(f) = &order { return self.say(&f.answer(crate::alerts::place)); }
         // Le son et la lecture ne touchent ni à la fenêtre ni à la tâche en cours : tout de suite.
         if matches!(order, Daily::Volume(_) | Daily::Media(_)) { return match self.act(text, order).await { Say(t) | Private(t) => self.say(&t), Claude(t) => self.harness.hub.send(SteerEvent::text_final(&t, t.split_whitespace().count())), Quiet => {} }; }
@@ -249,10 +302,12 @@ impl Helper {
                 Some(Waiting::Items { name }) => self.edit(text, &name, |_| Some((items, vec![], true)), false),
                 _ => Claude(text.into()),
             },
-            Daily::Top(_) => Quiet,
+            Daily::Top(_) | Daily::Mission(_) | Daily::Zone(_) | Daily::Trust(_) => Quiet,
             Daily::Learned(order) => self.learned(order).await,
             Daily::Work(order) => self.work(text, order).await,
             Daily::Fact(f) => Say(f.answer(crate::alerts::place)),
+            Daily::Extra(e) => { let cfg = self.config.read().clone(); Box::pin(crate::extras::act(e, text, &self.harness.executor, &cfg, self.harness.hub.clone())).await }
+            Daily::Watching(_) | Daily::Replies(_) | Daily::Style(_) => Quiet,
             Daily::Refuse => Say(buadive_core::persona::say("OK, je laisse.", "OK, leaving it.").into()),
             Daily::Define { name, items, more, today } => {
                 if items.is_empty() { return self.ask_items(&name); }
@@ -362,7 +417,7 @@ impl Helper {
                     Say(if !on { buadive_core::persona::say("OK, plus d'alertes.", "OK, no more alerts.") } else if alerts::folder().is_some() { buadive_core::persona::say("OK, je te préviens quand un téléchargement est fini, dans ton dossier Téléchargements. Pas pendant un jeu.", "OK, I'll tell you when a download finishes in your Downloads folder. Not during a game.") } else { buadive_core::persona::say("Je ne trouve pas ton dossier Téléchargements.", "I can't find your Downloads folder.") }.into())
                 }
             },
-            Daily::Discord => Say(buadive_core::persona::say("Je ne peux pas : Windows ne laisse pas un programme comme moi lire les notifications des autres applis. Garde celles de Discord allumées, je peux te prévenir pour les téléchargements.", "I can't: Windows doesn't let a program like me read other apps' notifications. Keep Discord's own turned on, I can warn you about downloads.").into()),
+            Daily::Discord => Say(buadive_core::persona::say("Je ne lis pas les notifications des autres applis. Garde celles de Discord allumées. Moi, je te préviens quand une IA t'a répondu ou qu'un téléchargement est fini.", "I don't read other apps' notifications. Keep Discord's own turned on. I do tell you when an AI has replied or a download is finished.").into()),
             Daily::Downloads => match alerts::folder() { Some(d) => Private(alerts::status(&d)), None => Claude(text.into()) },
 
             Daily::Journal(on) => match choose(|c| c.journal = on) {
@@ -413,18 +468,14 @@ impl Helper {
     }
 
     fn alerts(&self, on: bool) {
-        let me = self.clone();
-        alerts::set(on, move |text| {
-            // À l'écran seulement, et jamais à la place d'une réponse en cours de lecture.
-            if me.config.read().shows_answers_on_screen() { buadive_cursor::show_caption(&text, Duration::from_secs(6)); }
-        });
+        alerts::set(on);
     }
 
     #[cfg(windows)]
     async fn game_mode(&self, text: &str) -> Answer {
         let ram = perf::snapshot().await.map(|s| perf::apps(&s)).unwrap_or_default();
         let downloading = alerts::folder().is_some_and(|d| alerts::status(&d).contains("en cours :"));
-        let Ok(asked) = tokio::task::spawn_blocking(move || gaming::propose(gaming::open_apps(&ram), |_| false, downloading)).await else { return Claude(text.into()) };
+        let Ok(asked) = buadive_core::halt::blocking(move || gaming::propose(gaming::open_apps(&ram), |_| false, downloading)).await else { return Claude(text.into()) };
         match asked {
             Ok(question) => { daily::wait_for(Some(Waiting::Game)); Say(question) }
             Err(nothing) => Say(nothing),
@@ -435,7 +486,7 @@ impl Helper {
 
     #[cfg(windows)]
     async fn close_for_game(&self, except: Vec<Said>, also: Vec<Said>) -> Answer {
-        let done = tokio::task::spawn_blocking(move || {
+        let done = buadive_core::halt::blocking(move || {
             let (list, refused) = gaming::accepted(&except, &also, gaming::open_apps(&[]), |_| false);
             let (gone, open) = gaming::close(&list);
             gaming::report(&gone, &open, &refused)

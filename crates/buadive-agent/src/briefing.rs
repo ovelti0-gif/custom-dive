@@ -95,7 +95,7 @@ pub async fn start(subject: &str, cited: &str, level: Level, tools: Tools) -> Re
     view::show(&live);
     let ticket = job(&live, &subject);
     let (cited, l) = (cited.to_string(), live.clone());
-    tokio::spawn(async move { let r = gather(&l, &tools, &cited, false, &ticket).await; end(&l, ticket, r); });
+    buadive_core::halt::spawn(async move { let r = gather(&l, &tools, &cited, false, &ticket).await; end(&l, ticket, r); });
     Ok(say("Je prépare le point. Tu peux continuer à me parler.", "I'm preparing the briefing. You can keep talking to me.").into())
 }
 fn job(live: &Arc<Live>, subject: &str) -> Ticket {
@@ -195,7 +195,7 @@ async fn gather(live: &Arc<Live>, tools: &Tools, cited: &str, more: bool, ticket
 
     // 4. Les brèves : leurs articles doivent s'ouvrir aussi.
     let shorts: Vec<Story> = live.point.lock().stories.iter().filter(|s| s.dossier.is_none()).cloned().collect();
-    let checks = shorts.into_iter().map(|mut s| { let tools = tools.clone(); tokio::spawn(async move { work::open_all(&tools, &mut s, &[], None).await; let ok = s.keep_opened(); s.name_the_only_source(); (s, ok) }) }).collect::<Vec<_>>();
+    let checks = shorts.into_iter().map(|mut s| { let tools = tools.clone(); buadive_core::halt::spawn(async move { work::open_all(&tools, &mut s, &[], None).await; let ok = s.keep_opened(); s.name_the_only_source(); (s, ok) }) }).collect::<Vec<_>>();
     for c in checks { if let Ok((s, ok)) = c.await { let mut p = live.point.lock(); if ok { if let Some(x) = p.stories.iter_mut().find(|x| x.id == s.id) { *x = s; } } else { p.ecartes += 1; } } }
 
     // 5. Relecture d'ensemble. Ratée, le premier écran reste valable.
@@ -255,7 +255,7 @@ pub async fn refresh(tools: Tools) -> Result<String> {
     let live = here()?;
     let ticket = job(&live, &live.point.lock().sujet.clone());
     live.edit(|p| p.fini = false);
-    tokio::spawn(async move { let r = gather(&live, &tools, "", true, &ticket).await; end(&live, ticket, r); });
+    buadive_core::halt::spawn(async move { let r = gather(&live, &tools, "", true, &ticket).await; end(&live, ticket, r); });
     Ok(say("Je cherche ce qui a changé.", "Looking for what changed.").into())
 }
 /// « Creuse la partie robots ».
@@ -269,7 +269,7 @@ pub async fn dig(words: &str, tools: Tools) -> Result<String> {
     let ticket = job(&live, words);
     let w = words.to_string();
     live.edit(|p| p.fini = false);
-    tokio::spawn(async move {
+    buadive_core::halt::spawn(async move {
         ticket.doing(&format!("{} « {w} »", say("je creuse", "digging into")), 0.2);
         live.say(&format!("{} « {w} »", say("Je creuse", "Digging into")), 0.3);
         let both = async { match work::dig(&tools, &subject, s, Level::Complet, &w, &|_| {}).await { Ok(d) => { let d = work::check(&tools, d, &|_| {}).await; ensure!(d.dossier.is_some(), "{}", say("rien de vérifiable", "nothing could be checked")); Ok(d) } r => r } };

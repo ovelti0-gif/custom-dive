@@ -108,6 +108,7 @@ pub fn wake() {
 // Only the window thread owns the active display. Presentation already holds
 // the animation state lock, so it must not acquire that lock again.
 thread_local! {
+    static SPOT: std::cell::Cell<Option<buadive_core::place::Spot>> = const { std::cell::Cell::new(None) };
     static DISPLAY: std::cell::Cell<Option<(i32, i32, i32, i32)>> = const { std::cell::Cell::new(None) };
 }
 
@@ -125,6 +126,7 @@ fn update_display(st: &mut NotchWindowState, display: &buadive_cursor::MonitorBi
     let width = (bounds.2 - bounds.0 - 32).max(1);
     let scale = display.scale.clamp(1.0, 2.5).min(width as f32 / EXP_W as f32);
     let moved = DISPLAY.replace(Some(bounds)) != Some(bounds);
+    *SHOWN_ON.lock() = bounds;
     let resized = (st.scale - scale).abs() > 0.01;
     st.scale = scale;
     moved || resized
@@ -141,7 +143,38 @@ fn sync_pointer_timer(hwnd: HWND) {
     }
 }
 
+/// L'écran où est l'encoche.
+/// Lu par d'autres fils : `DISPLAY` n'existe que dans celui de l'encoche.
+static SHOWN_ON: parking_lot::Mutex<(i32, i32, i32, i32)> = parking_lot::Mutex::new((0, 0, 0, 0));
+pub(super) fn shown_on() -> (i32, i32, i32, i32) { *SHOWN_ON.lock() }
+pub(super) fn screen() -> Option<(i32, i32, i32, i32)> { DISPLAY.get() }
+/// La souris tient l'encoche : elle suit. `true` : c'est un déplacement, pas un clic.
+fn drag(hwnd: HWND, end: bool) -> bool {
+    let mouse = { let mut p = POINT::default(); if unsafe { GetCursorPos(&mut p) }.is_err() { return false; } (p.x, p.y) };
+    let moved = {
+        let mut guard = state_slot().lock();
+        let Some(st) = guard.as_mut() else { return false };
+        let Some(mut d) = st.drag else { return false };
+        let at = d.to(mouse);
+        st.drag = (!end).then_some(d);
+        let mut r = windows::Win32::Foundation::RECT::default();
+        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut r) };
+        // Posée sur un autre écran : c'est là qu'elle habite désormais.
+        let under = buadive_cursor::MonitorBinding::from_physical_point(mouse.0, mouse.1);
+        if at.is_some() { update_display(st, &under); }
+        let b = under.monitor_rect;
+        let Some(at) = at else { return false };
+        let spot = buadive_core::place::dropped(b, r.right - r.left, r.bottom - r.top, at);
+        st.press_origin = None;
+        st.motion.pressed = false;
+        st.moving = if end { place::keep(st, b, spot); None } else { spot.or(Some(buadive_core::place::Spot { x: 0.5, y: 0. })) };
+        true
+    };
+    if moved { render_and_present(hwnd); }
+    moved
+}
 fn check_pointer(hwnd: HWND) {
+    if state_slot().lock().as_ref().is_some_and(|st| st.drag.is_some_and(|d| d.moving)) { return; }
     if buadive_cursor::input::is_synthetic_pointer_active() {
         return;
     }
@@ -254,27 +287,52 @@ pub(super) fn run_notch_window(shared: Arc<NotchShared>) -> Result<()> {
     Ok(())
 }
 
-fn add_tray_icon(hwnd: HWND) {
+fn add_tray_icon(hwnd: HWND) { TRAY_READY.store(tray(hwnd, NIM_ADD, TRAY_LISTENS.load(Ordering::Relaxed)), Ordering::Release); }
+/// Micro ouvert : un point rouge sur l'icône, même quand l'encoche est cachée.
+static TRAY_LISTENS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(super) fn tray_listens(hwnd: Window, on: bool) {
+    if TRAY_LISTENS.swap(on, Ordering::Relaxed) != on && TRAY_READY.load(Ordering::Acquire) { tray(hwnd, windows::Win32::UI::Shell::NIM_MODIFY, on); }
+}
+fn tray(hwnd: HWND, what: windows::Win32::UI::Shell::NOTIFY_ICON_MESSAGE, listens: bool) -> bool {
     unsafe {
-        let mut nid = NOTIFYICONDATAW {
-            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-            hWnd: hwnd,
-            uID: TRAY_ICON_ID,
-            uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
-            uCallbackMessage: WM_TRAY_ICON,
-            hIcon: LoadIconW(
-                GetModuleHandleW(None).unwrap_or_default(),
-                windows::core::PCWSTR(1usize as _),
-            )
-            .or_else(|_| LoadIconW(None, IDI_APPLICATION))
-            .unwrap_or_default(),
-            ..Default::default()
-        };
-        let tip = crate::lang::tr(super::TRAY_TIP);
-        for (dst, src) in nid.szTip.iter_mut().zip(tip.encode_utf16()) {
-            *dst = src;
-        }
-        TRAY_READY.store(Shell_NotifyIconW(NIM_ADD, &nid).as_bool(), Ordering::Release);
+        let plain = LoadIconW(GetModuleHandleW(None).unwrap_or_default(), windows::core::PCWSTR(1usize as _)).or_else(|_| LoadIconW(None, IDI_APPLICATION)).unwrap_or_default();
+        // Fabriquée une fois, gardée jusqu'à la fin.
+        static DOTTED: OnceLock<isize> = OnceLock::new();
+        let icon = if listens { let h = *DOTTED.get_or_init(|| dotted(plain).map_or(0, |i| i.0 as isize)); if h == 0 { plain } else { windows::Win32::UI::WindowsAndMessaging::HICON(h as *mut _) } } else { plain };
+        let mut nid = NOTIFYICONDATAW { cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32, hWnd: hwnd, uID: TRAY_ICON_ID, uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP, uCallbackMessage: WM_TRAY_ICON, hIcon: icon, ..Default::default() };
+        let tip = if listens { format!("{} · {}", crate::lang::tr(super::TRAY_TIP), crate::lang::tr("Microphone on")) } else { crate::lang::tr(super::TRAY_TIP).into_owned() };
+        for (dst, src) in nid.szTip.iter_mut().take(127).zip(tip.encode_utf16()) { *dst = src; }
+        Shell_NotifyIconW(what, &nid).as_bool()
+    }
+}
+/// L'icône du programme avec un point rouge en bas à droite.
+fn dotted(icon: windows::Win32::UI::WindowsAndMessaging::HICON) -> Option<windows::Win32::UI::WindowsAndMessaging::HICON> {
+    use windows::Win32::Graphics::Gdi::{CreateBitmap, DIB_RGB_COLORS};
+    use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, DrawIconEx, DI_NORMAL, ICONINFO, SM_CXSMICON};
+    unsafe {
+        let n = GetSystemMetrics(SM_CXSMICON).clamp(16, 64);
+        let dc = CreateCompatibleDC(None);
+        let info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: n, biHeight: -n, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() }, ..Default::default() };
+        let mut bits = std::ptr::null_mut();
+        let colour = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, None, 0).ok().filter(|_| !bits.is_null());
+        let made = colour.and_then(|colour| {
+            let old = SelectObject(dc, colour);
+            let _ = DrawIconEx(dc, 0, 0, icon, n, n, 0, None, DI_NORMAL);
+            SelectObject(dc, old);
+            let px = std::slice::from_raw_parts_mut(bits as *mut u8, (n * n * 4) as usize);
+            let (r, c) = (n as f32 * 0.24, n as f32 * 0.76);
+            for y in 0..n { for x in 0..n {
+                let d = ((x as f32 + 0.5 - c).powi(2) + (y as f32 + 0.5 - c).powi(2)).sqrt();
+                if d <= r + 0.5 { let i = ((y * n + x) * 4) as usize; px[i..i + 4].copy_from_slice(&[52, 52, 235, 255]); }
+            } }
+            let mask = CreateBitmap(n, n, 1, 1, None);
+            let made = CreateIconIndirect(&ICONINFO { fIcon: true.into(), xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: colour }).ok();
+            let _ = DeleteObject(mask);
+            let _ = DeleteObject(colour);
+            made
+        });
+        let _ = DeleteDC(dc);
+        made
     }
 }
 
@@ -408,6 +466,7 @@ unsafe extern "system" fn notch_wnd_proc(
         WM_MOUSEMOVE => {
             let x = (lparam.0 & 0xFFFF) as i16 as i32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            if drag(hwnd, false) { return LRESULT(0); }
             let changed = {
                 let mut guard = state_slot().lock();
                 if let Some(st) = guard.as_mut() {
@@ -465,12 +524,17 @@ unsafe extern "system" fn notch_wnd_proc(
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
             unsafe { let _ = SetCapture(hwnd); }
             notch_button(hwnd, ButtonPhase::Down, x, y);
+            // Seulement sur le fond de l'encoche : ses boutons restent des boutons.
+            if let Some(st) = state_slot().lock().as_mut().filter(|st| st.press_origin.is_some()) {
+                let (mut p, mut r) = (POINT::default(), windows::Win32::Foundation::RECT::default());
+                if unsafe { GetCursorPos(&mut p).is_ok() && windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut r).is_ok() } { st.drag = Some(place::Drag::new((p.x, p.y), (r.left, r.top))); }
+            }
             LRESULT(0)
         }
         WM_LBUTTONUP => {
             let x = (lparam.0 & 0xFFFF) as i16 as i32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
-            notch_button(hwnd, ButtonPhase::Up, x, y);
+            if !drag(hwnd, true) { notch_button(hwnd, ButtonPhase::Up, x, y); }
             unsafe {
                 if GetCapture() == hwnd { let _ = ReleaseCapture(); }
             }
@@ -478,6 +542,7 @@ unsafe extern "system" fn notch_wnd_proc(
         }
         WM_CAPTURECHANGED | WM_CANCELMODE => {
             notch_button(hwnd, ButtonPhase::Cancel, 0, 0);
+            if let Some(st) = state_slot().lock().as_mut() { (st.drag, st.moving) = (None, None); }
             unsafe {
                 if GetCapture() == hwnd { let _ = ReleaseCapture(); }
             }
@@ -583,6 +648,7 @@ fn rest_memory() {
     if busy { *idle = None; return; }
     let (since, done) = *idle.get_or_insert((Instant::now(), false));
     if !done && since.elapsed() > Duration::from_secs(60) {
+        buadive_agent::rest_memory();
         let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
         *idle = Some((since, true));
     }
@@ -597,6 +663,10 @@ fn keep_notch_always_on_top(hwnd: HWND, force_redraw: bool) {
         needs_redraw |= update_display(st, &display);
     }
     needs_redraw |= sync_visibility(hwnd, hide);
+    // Une nouvelle couleur d'encoche se voit tout de suite, même au repos.
+    static WORN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let turn = buadive_core::style::turn();
+    needs_redraw |= WORN.swap(turn, std::sync::atomic::Ordering::Relaxed) != turn;
     if hide {
         return;
     }
@@ -671,7 +741,8 @@ pub(super) fn escape_down() -> bool {
     unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) < 0 }
 }
 
-pub(super) fn present(hwnd: Window, frame: &Pixmap, scale: f32, lift: f32, bottom: bool) {
+pub(super) fn present(hwnd: Window, frame: &Pixmap, scale: f32, lift: f32, bottom: bool, spot: Option<buadive_core::place::Spot>) {
+    SPOT.set(spot);
     let x = (unsafe { GetSystemMetrics(SM_CXSCREEN) } - frame.width() as i32) / 2;
     let gap = (FLOATING_GAP * scale * lift).round() as i32;
     present_layered(hwnd, x, gap, frame, lift, bottom);
@@ -727,7 +798,7 @@ fn present_layered(hwnd: HWND, screen_x: i32, screen_y: i32, pixmap: &Pixmap, li
         let old = SelectObject(mem_dc, hbmp);
         let mut dst_pt = POINT { x: screen_x, y: screen_y };
         // Use the chosen display's work area, including taskbars and negative origins.
-        if bottom || lift > 0. {
+        if bottom || lift > 0. || SPOT.get().is_some() {
             use windows::Win32::Graphics::Gdi::{
                 GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
             };
@@ -737,7 +808,11 @@ fn present_layered(hwnd: HWND, screen_x: i32, screen_y: i32, pixmap: &Pixmap, li
                 ..Default::default()
             };
             if GetMonitorInfoW(monitor, &mut info).as_bool() {
-                if bottom {
+                if let Some(spot) = SPOT.get() {
+                    // Dans l'écran entier : elle a le droit d'aller sur la barre des tâches.
+                    let m = info.rcMonitor;
+                    (dst_pt.x, dst_pt.y) = buadive_core::place::origin((m.left, m.top, m.right, m.bottom), w, h, spot);
+                } else if bottom {
                     dst_pt.y = bottom_y(info.rcWork.top, info.rcWork.bottom, h, screen_y - info.rcMonitor.top);
                 } else {
                     dst_pt.y += ((info.rcWork.top - info.rcMonitor.top) as f32 * lift).round() as i32;

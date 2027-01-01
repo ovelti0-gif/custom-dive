@@ -1,6 +1,7 @@
 #[cfg(all(test, windows, target_arch = "x86_64"))]
 mod replay;
 
+use buadive_core::halt::{self, ear::{Around, Ear, Verdict}};
 use crate::corrector::ContextSpeechCorrector;
 use crate::ffi::TranscribeEngine;
 use crate::resampler::Resampler16k;
@@ -197,6 +198,11 @@ impl VoiceEngine {
         let _ = self.tx.send(VoiceCmd::Reload(config));
     }
 
+    /// Pendant une action, micro fermé : garder l'oreille ouverte aux seuls mots d'arrêt.
+    pub fn guard(&self, on: bool) {
+        if halt::ear::set_guard(on) { let _ = self.tx.send(VoiceCmd::MonitorFeedback); }
+    }
+
     /// Open the mic only for local interruption keywords while playing a reply.
     pub fn monitor_feedback(&self) {
         let _ = self.tx.send(VoiceCmd::MonitorFeedback);
@@ -366,7 +372,7 @@ fn run_with_config(
 
     loop {
         let monitoring = cfg.enabled && (engine.is_some() || unloaded_for_idle)
-            && (cfg.wake_on_hey_dive || speech_guard.is_speaking());
+            && (cfg.wake_on_hey_dive || speech_guard.is_speaking() || halt::ear::guarding());
         if listening_flag.load(Ordering::SeqCst) || monitoring {
             // If the STT model was unloaded during idle standby, reload it seamlessly on demand!
             if engine.is_none() && unloaded_for_idle && cfg.enabled {
@@ -792,6 +798,8 @@ fn run_continuous_listening(
     #[cfg(not(target_os = "linux"))]
     let mut prepared = false;
     let _silence = QuietGuard(hub);
+    // Écoute l'arrêt, quel que soit l'état du micro.
+    let mut ear = Ear::default();
     loop {
         let mut finish = false;
         let mut switch_now = false;
@@ -830,7 +838,7 @@ fn run_continuous_listening(
         // its pre-roll cannot become the first command of a new session.
         if switch_now
             || (!finish && standby == listening_flag.load(Ordering::SeqCst))
-            || (!finish && standby && !wake_enabled && !speech_guard.is_speaking())
+            || (!finish && standby && !wake_enabled && !speech_guard.is_speaking() && !halt::ear::guarding())
         {
             break;
         }
@@ -949,6 +957,12 @@ fn run_continuous_listening(
                 let had_trailing_ws = text.ends_with(char::is_whitespace);
                 let without_name = if woke { crate::steerer::hey_dive(&text) } else { None };
                 let trimmed = without_name.as_deref().unwrap_or(&text).trim();
+                // Avant tout le reste : figer au premier mot d'arrêt. Sa propre voix, relue par le micro, ne compte pas.
+                let around = Around { busy: hub.busy(), strict: standby || playback };
+                let heard = if trimmed.is_empty() || playback && speech_guard.is_likely_self_echo(trimmed, false) || speech_epoch != hub.cancel_epoch() { Verdict::Nothing }
+                    else { match ear.partial(trimmed, around, Instant::now()) { Verdict::Nothing => ear.quiet(Instant::now()), v => v } };
+                let halted = hub.obey(heard, trimmed);
+                if halted { speech_guard.cancel_on_barge_in(); }
                 if standby || playback {
                     // No partial transcript, steering, confirmations or cancel in standby.
                     if !trimmed.is_empty() && trimmed != last_partial {
@@ -978,8 +992,10 @@ fn run_continuous_listening(
 
                     let confirming = confirm_intercept.load(Ordering::Relaxed);
                     // « Annule tout, on recommence » corrige la liste, il n'arrête pas Sky.
-                    let stop = !confirming && !buadive_core::daily::top::recording() && is_immediate_stop(&last_partial);
-                    let blocked = confirming || stop || speech_guard.is_likely_self_echo(&last_partial, false)
+                    // « Arrête » peut continuer par « la musique » : l'oreille a figé, elle tranchera. Ici, les autres langues.
+                    let stop = halted || !confirming && !ear.holding() && !buadive_core::daily::top::recording()
+                        && halt::words::whole(&last_partial) == halt::words::Heard::Other && is_immediate_stop(&last_partial);
+                    let blocked = confirming || stop || ear.holding() || speech_guard.is_likely_self_echo(&last_partial, false)
                         || speech_epoch != hub.cancel_epoch();
                     #[cfg(target_os = "linux")]
                     let steering = partials.on_partial(ui, steerer, &previous, trimmed, PartialFrame {
@@ -1018,7 +1034,7 @@ fn run_continuous_listening(
                     if confirming {
                         *confirm_transcript.write() = last_partial.clone();
                     } else if stop {
-                        if !cfg!(target_os = "linux") || speech_epoch == hub.cancel_epoch() {
+                        if !halted && (!cfg!(target_os = "linux") || speech_epoch == hub.cancel_epoch()) {
                             #[cfg(target_os = "linux")]
                             tracing::info!("Voice cancel keyword detected");
                             #[cfg(not(target_os = "linux"))]
@@ -1181,6 +1197,27 @@ fn run_continuous_listening(
                 // A playback or standby utterance stays isolated even if playback ends
                 // or the shortcut changes mode while the final decode is in progress.
                 let mut chosen_raw = chosen_raw;
+                // « Stop ! Ouvre plutôt Discord » : l'arrêt est fait, la suite est une nouvelle demande.
+                if ear.stopped() && !standby && !playback && let Some(rest) = halt::words::after_stop(&chosen_raw) { chosen_raw = rest; speech_epoch = hub.cancel_epoch(); ear = Ear::default(); }
+                let ended = if chosen_raw.is_empty() || playback && speech_guard.is_likely_self_echo(&chosen_raw, false) || speech_epoch != hub.cancel_epoch() { ear = Ear::default(); halt::go_on(); Verdict::Nothing }
+                    else { ear.end(&chosen_raw, Around { busy: hub.busy() || active_at_onset, strict: standby || playback }) };
+                // Pendant une demande de confirmation, « stop » refuse et arrête ; « non » ne fait que refuser.
+                let ended = if confirm_intercept.load(Ordering::Relaxed) && !matches!(ended, Verdict::Stop { listen: false }) { halt::go_on(); Verdict::Nothing } else { ended };
+                if (standby || playback) && matches!(ended, Verdict::Stop { .. }) && !hub.busy() { halt::go_on(); }
+                else if hub.obey(ended, &chosen_raw) {
+                    speech_guard.cancel_on_barge_in();
+                    tracing::info!("Stop heard");
+                    ui.write().partial_transcript.clear();
+                    // « Arrête-toi là » alors que rien ne tourne : le micro se ferme. Pendant une action, il reste à l'écoute.
+                    if !standby && !playback && !active_at_onset && let Some(commands) = buadive_core::app_command::parse(&chosen_raw) { hub.send_app_commands(&commands); }
+                    chosen_raw.clear();
+                    held = Held::default();
+                } else if ended == Verdict::Ask {
+                    // L'agent cherche le sens ; tout reste figé d'ici là.
+                    let mut st = ui.write();
+                    st.last_heard = std::mem::take(&mut chosen_raw);
+                    st.partial_transcript.clear();
+                }
                 if woke && let Some(command) = crate::steerer::hey_dive(&chosen_raw) { chosen_raw = command; }
                 let monitored = playback || speech_guard.suppress_commands();
                 if standby || monitored {
@@ -1211,6 +1248,8 @@ fn run_continuous_listening(
                             #[cfg(target_os = "linux")]
                             { *user_activated = true; }
                             hub.send(SteerEvent::prepare_session(""));
+                            // Son nom seul rappelle l'encoche cachée.
+                            if command.is_empty() && buadive_core::app_command::is_hidden() { hub.send_app_commands(&[buadive_core::AppCommand::ShowNotch]); }
                             chosen_raw = command;
                         }
                     }
@@ -1286,7 +1325,7 @@ fn run_continuous_listening(
                         // « Ouvre Opera... non, laisse tomber » : rien à faire, et ce qui avait déjà commencé s'arrête.
                         tracing::info!("Taken back, nothing to do");
                         buadive_core::daily::journal::note(&chosen);
-                        if steerer.has_started() { hub.request_cancel(); }
+                        if steerer.has_started() { hub.cancel_run(true); }
                     } else if {
                         buadive_core::daily::heard(&chosen);
                         // « Musique suivante » déjà lancé pendant la phrase : ne pas passer deux morceaux.
@@ -1295,7 +1334,7 @@ fn run_continuous_listening(
                     } {
                         tracing::info!("Handled locally: {chosen:?}");
                         // Le début de cette même phrase avait déjà réveillé Claude : plus besoin de lui.
-                        if steerer.has_started() && !active_at_onset { hub.request_cancel(); }
+                        if steerer.has_started() && !active_at_onset { hub.cancel_run(true); }
                     } else if let Some(fin) = steerer.finalize_utterance(&chosen) {
                         #[cfg(target_os = "linux")]
                         { ui.write().last_heard = chosen.clone(); }
@@ -1334,6 +1373,7 @@ fn run_continuous_listening(
                 utterance_onset_ms = None;
                 last_voiced_ms = None;
                 last_partial.clear();
+                ear = Ear::default();
                 stream_active = false;
                 speech_frames = 0;
                 quiet_frames = 0;
@@ -1349,7 +1389,7 @@ fn run_continuous_listening(
 // one explicit end, so pending work can finish without scheduling it again.
 /// La parole est finie quoi qu'il arrive : micro coupé, erreur, changement d'appareil.
 struct QuietGuard<'a>(&'a SteeringHub);
-impl Drop for QuietGuard<'_> { fn drop(&mut self) { self.0.set_speaking(false); } }
+impl Drop for QuietGuard<'_> { fn drop(&mut self) { self.0.set_speaking(false); halt::go_on(); } }
 
 /// Un bout de phrase gardé en attendant la suite.
 #[derive(Default)]
@@ -1741,6 +1781,7 @@ fn is_cancel_command(text: &str) -> bool {
         .or_else(|| buadive_core::indonesian::command(text).map(Into::into))
         .or_else(|| buadive_core::romanian::command(text))
         .or_else(|| buadive_core::french::command(text))
+        .or_else(|| buadive_core::english::command(text))
         .unwrap_or(clean);
     let mut command = clean.as_str();
     let prefixes = ["okay ", "ok ", "hey ", "no ", "wait ", "please ", "just "].into_iter();

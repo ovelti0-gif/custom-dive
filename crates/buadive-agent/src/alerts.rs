@@ -26,7 +26,7 @@ impl Finished {
     }
 }
 
-fn sentence(files: &[String]) -> String {
+pub(crate) fn sentence(files: &[String]) -> String {
     let short = |n: &String| { let n = n.rsplit(['\\', '/']).next().unwrap_or(n); if n.chars().count() > 48 { let start: String = n.chars().take(30).collect(); let end: String = n.chars().skip(n.chars().count() - 14).collect(); format!("{start}…{end}") } else { n.to_string() } };
     match files {
         [one] => sayf!("Téléchargement fini : {}", "Download finished: {}", short(one)),
@@ -77,7 +77,7 @@ pub fn place(which: buadive_core::daily::facts::Place) -> Option<PathBuf> {
 }
 
 /// Allume ou éteint. Le fil qui surveille n'existe que si les alertes ont servi au moins une fois.
-pub fn set(on: bool, show: impl Fn(String) + Send + 'static) {
+pub fn set(on: bool) {
     ON.store(on, Ordering::Release);
     if !on { return; }
     #[cfg(windows)]
@@ -86,12 +86,10 @@ pub fn set(on: bool, show: impl Fn(String) + Send + 'static) {
         let Some(dir) = folder().filter(|d| d.is_dir()) else { return };
         if STARTED.swap(true, Ordering::AcqRel) { return; }
         let _ = std::thread::Builder::new().name("telechargements".into()).stack_size(128 * 1024).spawn(move || {
-            if let Err(e) = live::watch(&dir, show) { tracing::warn!("Downloads folder not watched: {e}"); }
+            if let Err(e) = live::watch(&dir) { tracing::warn!("Downloads folder not watched: {e}"); }
             STARTED.store(false, Ordering::Release);
         });
     }
-    #[cfg(not(windows))]
-    { let _ = show; }
 }
 
 #[cfg(windows)]
@@ -125,7 +123,7 @@ mod live {
 
     fn busy() -> bool { buadive_cursor::game_running() || buadive_cursor::desk::full_screen() }
 
-    pub fn watch(dir: &Path, show: impl Fn(String)) -> windows::core::Result<()> {
+    pub fn watch(dir: &Path) -> windows::core::Result<()> {
         unsafe {
             let wide: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
             let folder = Close(CreateFileW(PCWSTR(wide.as_ptr()), FILE_LIST_DIRECTORY.0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, None)?);
@@ -144,7 +142,7 @@ mod live {
                     let wait = if ready.is_empty() { INFINITE } else if busy() { 20_000 } else { 1_500 };
                     if WaitForSingleObject(event.0, wait) == WAIT_OBJECT_0 { break; }
                     if !ready.is_empty() && !busy() && since.elapsed() >= Duration::from_millis(1_400) {
-                        if ON.load(Ordering::Acquire) { show(sentence(&ready)); }
+                        if ON.load(Ordering::Acquire) { crate::background::downloaded(dir, &ready); }
                         ready.clear();
                     }
                 }

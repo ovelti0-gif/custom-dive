@@ -259,7 +259,7 @@ impl AgentHarness {
             // Il commence à parler : le modèle qui va servir démarre pendant sa phrase, pas après. Les deux seulement
             // quand l'habitude hésite : un programme de trop prend du processeur à la reconnaissance vocale.
             let (p, kind, prompt, plan) = (providers.clone(), cfg.provider.clone(), standby_system_prompt(cfg), warm_plan(cfg, crate::model_profile::habit()));
-            tokio::spawn(async move {
+            buadive_core::halt::spawn(async move {
                 match plan.as_slice() {
                     [one] => p.keep_ready(&kind, &one.model, one.effort, &prompt).await,
                     [first, second] => { let _ = p.warm_up_session(kind, &first.model, first.effort, &prompt).await; p.warm_strong(&second.model, second.effort).await; }
@@ -357,7 +357,18 @@ impl AgentHarness {
         self.run_with_events(initial, cfg, pinned_hwnd, None, &mut events).await
     }
 
+    /// Une demande commence : elle reçoit son numéro, et tout ce qu'elle fera le portera.
     pub async fn run_with_events(
+        &self, input: SteerEvent, cfg: AppConfig, pinned_hwnd: Option<isize>,
+        resume: Option<&AgentRunOutcome>, steer_rx: &mut tokio::sync::broadcast::Receiver<SteerEvent>,
+    ) -> Result<AgentRunOutcome> {
+        use buadive_core::halt;
+        // Dite avant un arrêt, elle ne part pas. Les petits travaux à part agissent au nom de qui les lance.
+        let order = if self.hub.commands() { halt::open(input.stops.unwrap_or_else(halt::stamp))? } else { halt::order() };
+        halt::under(order, Box::pin(self.run_inner(input, cfg, pinned_hwnd, resume, steer_rx))).await
+    }
+
+    async fn run_inner(
         &self, mut input: SteerEvent, cfg: AppConfig, pinned_hwnd: Option<isize>,
         resume: Option<&AgentRunOutcome>, steer_rx: &mut tokio::sync::broadcast::Receiver<SteerEvent>,
     ) -> Result<AgentRunOutcome> {
@@ -375,6 +386,8 @@ impl AgentHarness {
             let mut status = self.live_status.write();
             anyhow::ensure!(!status.running, "Another task is already active");
             self.hub.reset_for_run();
+            // Un arrêt tombé entre-temps : ne pas repartir comme si de rien n'était.
+            if !buadive_core::halt::valid() { self.hub.cancel_run(false); return Err(buadive_core::halt::Stopped.into()); }
             #[cfg(target_os = "linux")]
             {
                 anyhow::ensure!(
@@ -662,7 +675,9 @@ impl AgentHarness {
         let mut retargeted_scroll = None;
         let mut last_tool_sig = String::new();
         let mut repeat_count = 0usize;
-        let mut recovery_note = String::new();
+        // Une mission reprise après un arrêt repart de l'écran et du journal, jamais d'un raccourci qui referait la première étape.
+        let mut recovery_note = if self.hub.commands() { buadive_core::mission::begin(&input.text).unwrap_or_default() } else { String::new() };
+        let resumed = !recovery_note.is_empty();
         let mut needs_visual_verify = false;
         let mut verify_passes = 0usize;
         const MAX_VISUAL_VERIFY_PASSES: usize = 2;
@@ -815,7 +830,7 @@ impl AgentHarness {
         buadive_core::cards::forget_last();
         let mut diary = crate::learn::Diary::default();
         let mut clock = crate::clock::Clock::new();
-        let mut tried_reflex = false;
+        let mut tried_reflex = resumed;
         #[cfg(target_os = "linux")]
         let mut cookie_opened = false;
 
@@ -839,14 +854,14 @@ impl AgentHarness {
                 // Dessin, jeu, tableau : le modèle fort démarre pendant qu'on regarde l'écran.
                 strong_warm = true;
                 let (p, strong) = (providers.clone(), hard.clone());
-                tokio::spawn(async move { p.warm_strong(&strong.model, strong.effort).await; });
+                buadive_core::halt::spawn(async move { p.warm_strong(&strong.model, strong.effort).await; });
             }
             if cfg.model.trim().is_empty() {
                 final_summary = "No model selected. Choose a model in Settings.".into();
                 self.traces.push_event(&run_id, TraceEvent::new(offset,TraceEventKind::Error,"Model required",&final_summary));
                 break;
             }
-            if self.hub.is_cancelled() {
+            if self.hub.is_cancelled() || !buadive_core::halt::valid() {
                 let cancel_t0 = Instant::now();
                 let _ = emergency_release_all_inputs();
                 exec_gate.on_cancel();
@@ -1157,7 +1172,7 @@ impl AgentHarness {
                 let warm_kind = cfg.provider.clone();
                 let Gear { model: warm_model, effort: warm_effort } = serving.clone();
                 let prompt = standby_system_prompt(&cfg);
-                tokio::spawn(async move {
+                buadive_core::halt::spawn(async move {
                     let _ = warm_providers
                         .warm_up_session(warm_kind, &warm_model, warm_effort, &prompt)
                         .await;
@@ -1180,7 +1195,7 @@ impl AgentHarness {
                     let snap_turns = total_history_turns;
                     let snap_actions = total_actions_count;
                     let snap_intent_gen = self.hub.intent_generation();
-                    tokio::spawn(async move {
+                    buadive_core::halt::spawn(async move {
                         let t0 = Instant::now();
                         if let Ok(Some(summary)) = bg_providers
                             .compact_context(
@@ -1557,7 +1572,7 @@ impl AgentHarness {
                             .flatten()
                     });
                 // A question about the user's pointer is for the planner, not a local click.
-                let direct = direct.filter(|_| input.pointer.is_none());
+                let direct = direct.filter(|_| input.pointer.is_none() && !resumed);
                 // Only classify an unresolved, complete request. Cache the hint over
                 // the one cold-readiness retry, never over a change of intent.
                 #[cfg(target_os = "linux")]
@@ -1618,7 +1633,7 @@ impl AgentHarness {
                             exec_gate.on_cancel();
                             let bg_p = providers.clone();
                             let bg_k = cfg.provider.clone();
-                            tokio::spawn(async move {
+                            buadive_core::halt::spawn(async move {
                                 bg_p.cancel_inflight(&bg_k).await;
                             });
                             let ack_ms = cancel_t0.elapsed().as_millis() as u64;
@@ -1682,7 +1697,7 @@ impl AgentHarness {
                                 let warm_model = cfg.model.clone();
                                 let warm_effort = cfg.reasoning_effort;
                                 let warm_prompt = build_turn_system_prompt(&cfg, &warm_model, warm_effort);
-                                tokio::spawn(async move {
+                                buadive_core::halt::spawn(async move {
                                     let _ = warm_p
                                         .warm_up_session(
                                             warm_kind,
@@ -2969,11 +2984,8 @@ impl AgentHarness {
                                                 let mut all_ok = true;
                                                 let mut last_out = String::new();
                                                 for sa in reflex_steps {
-                                                    if sa.is_consequential && cfg.confirm_dialog_enabled {
-                                                        let approved = self.confirm_handler.as_ref().is_some_and(|h| {
-                                                            h(&sa.step.tool, &sa.step.args.to_string(), &input.text)
-                                                        });
-                                                        if !approved {
+                                                    {
+                                                        if !crate::permit::ask(self, &sa.step.tool, &sa.step.args, last_snap.as_ref(), &cfg).await {
                                                             all_ok = false;
                                                             final_summary = "Action cancelled by user".into();
                                                             break;
@@ -3043,10 +3055,7 @@ impl AgentHarness {
                                                 }
                                             }
                                             buadive_providers::ReflexDecision::Confirm(sa) => {
-                                                let approved = !cfg.confirm_dialog_enabled
-                                                    || self.confirm_handler.as_ref().is_some_and(|h| {
-                                                        h(&sa.step.tool, &sa.step.args.to_string(), &input.text)
-                                                    });
+                                                let approved = crate::permit::ask(self, &sa.step.tool, &sa.step.args, last_snap.as_ref(), &cfg).await;
                                                 if approved {
                                                     if let Ok(exec) = self
                                                         .executor
@@ -3255,7 +3264,7 @@ impl AgentHarness {
                 turn_prompt.push_str("\nAn identical frame was omitted. Reuse the previous image in this context.\n");
             }
             saw_visual_on_last_turn = requested > 0;
-            let lazy_addendum = if !native_form && !paint_plan && !reviewing_paint {
+            let mut lazy_addendum = if !native_form && !paint_plan && !reviewing_paint {
                 let (p, t) = last_snap
                     .as_ref()
                     .map(|s| (s.window.process_name.as_str(), s.window.title.as_str()))
@@ -3264,6 +3273,7 @@ impl AgentHarness {
             } else {
                 String::new()
             };
+            if crate::look::wanted(&input.text) { lazy_addendum.push_str(&crate::look::guide(cfg.answer_style)); }
             // Un guide déjà donné dans cette conversation y est encore : le renvoyer à chaque tour coûtait plus que tout le reste.
             let guide = fnv1a_64(lazy_addendum.as_bytes());
             if needs_session || is_escalated_turn { told_guides.clear(); }
@@ -3344,7 +3354,7 @@ impl AgentHarness {
             let thought_nav_dedup_bg = Arc::clone(&thought_nav_dedup);
             let no_think_expected = turn_effort == buadive_core::ReasoningEffort::None;
             let step_for_stream = step;
-            let stream_watcher = tokio::spawn(async move {
+            let stream_watcher = buadive_core::halt::spawn(async move {
                 let mut json = String::new();
                 let mut answer = String::new();
                 let mut parser = if steps_first { StreamingActionParser::steps_first() } else { StreamingActionParser::new() };
@@ -3364,7 +3374,7 @@ impl AgentHarness {
                     #[cfg(target_os = "linux")]
                     if matches!(&d, TurnDelta::Thought(_)) && let Some(expected) = preflight.take() {
                         let valid = Arc::clone(&directions_bg);
-                        tokio::task::spawn_blocking(move || {
+                        buadive_core::halt::blocking(move || {
                             if !buadive_uia::foreground_window().is_some_and(|w| crate::linux_gameplay::same_window(&expected, &w)) {
                                 valid.store(false, std::sync::atomic::Ordering::Release);
                             }
@@ -3521,7 +3531,7 @@ impl AgentHarness {
                     exec_gate.on_cancel();
                     let bg_p = providers.clone();
                     let bg_k = cfg.provider.clone();
-                    tokio::spawn(async move {
+                    buadive_core::halt::spawn(async move {
                         bg_p.cancel_inflight(&bg_k).await;
                     });
                     let ack_ms = cancel_t0.elapsed().as_millis() as u64;
@@ -3536,7 +3546,7 @@ impl AgentHarness {
                         exec_gate.on_cancel();
                         let bg_p = providers.clone();
                         let bg_k = cfg.provider.clone();
-                        tokio::spawn(async move {
+                        buadive_core::halt::spawn(async move {
                             bg_p.cancel_inflight(&bg_k).await;
                         });
                         let ack_ms = cancel_t0.elapsed().as_millis() as u64;
@@ -3606,7 +3616,7 @@ impl AgentHarness {
                         };
                         #[cfg(target_os = "linux")]
                         let (ready, bound, current) = if is_mutating_desktop_tool(&s_act.step.tool) {
-                            if !model_ready || (cfg.confirm_dialog_enabled && self.executor
+                            if !model_ready || (self.executor
                                 .approval_label(&s_act.step.tool, &s_act.step.args, last_snap.as_ref()).is_some()) {
                                 continue;
                             }
@@ -3689,7 +3699,7 @@ impl AgentHarness {
                                 .with_tool(&s_act.step.tool, s_act.step.args.clone()),
                             );
                             let stream_started = Instant::now();
-                            let streamed = self
+                            let step_run = self
                                 .executor
                                 .execute_batch_step(
                                     &s_act.step.tool,
@@ -3700,8 +3710,9 @@ impl AgentHarness {
                                     Some(self.hub.clone()),
                                     #[cfg(target_os = "linux")]
                                     game_direction,
-                                )
-                                .await;
+                                );
+                            // Un arrêt n'attend pas la fin de l'outil.
+                            let streamed = tokio::select! { biased; _ = self.hub.cancelled() => continue, r = step_run => r };
                             if let Ok(mut exec) = streamed {
                                 #[cfg(target_os = "linux")]
                                 if exec.aborted_by_user {
@@ -4800,6 +4811,7 @@ impl AgentHarness {
                     // Do NOT wrap the whole batch in BatchCursorScope: each atomic click (<2ms),
                     // scroll (<0.1ms), and Blender hotkey (~25ms) saves & restores the user's
                     // physical cursor immediately so the user keeps full independent cursor control!
+                    let said: Vec<String> = batch_steps.iter().filter(|s| s.tool != "done").map(|s| crate::jobs::doing(&s.tool, &s.args)).collect();
                     let after: Vec<(String, bool)> = batch_steps.iter().map(|s| (s.tool.clone(), s.args.get("id").is_some() || s.args.get("name").is_some())).collect();
                     for (idx, mut planned) in batch_steps.into_iter().enumerate() {
                         if planned.tool == "wait" && !crate::executor::has_semantic_dom_watch(&planned.args) && planned.args["until_change"] != true && planned.args["areas"].is_null()
@@ -4807,6 +4819,7 @@ impl AgentHarness {
                             && crate::settle::may_end_early(&after[idx + 1..].iter().map(|(t, n)| (t.as_str(), *n)).collect::<Vec<_>>()) {
                             planned.args["until_calm"] = true.into();
                         }
+                        if self.hub.commands() { buadive_core::mission::plan(said.get(idx + 1..).unwrap_or_default()); }
                         // Never replay an action that already executed incrementally during streaming!
                         let step_seq = (idx + 1) as u64;
                         let step_key = ActionKey {
@@ -5263,8 +5276,17 @@ impl AgentHarness {
                         }
                         // Ce geste n'a rien changé tout à l'heure et l'écran est le même : dire pourquoi au lieu de recommencer.
                         // Écrire à une autre IA, c'est envoyer un message : l'utilisateur doit l'avoir nommée.
-                        if planned.tool == "ask_ai" && !crate::colleague::named(&input.text, planned.args["ai"].as_str().unwrap_or("")) {
+                        if planned.tool == "ask_ai" && !crate::colleague::named(&crate::background::mission::words(&input.text), planned.args["ai"].as_str().unwrap_or("")) {
                             batch_reports.push("- ask_ai NOT RUN: the user did not name this AI in the request. Do the work yourself, or ask in one short sentence.".into());
+                            break;
+                        }
+                        if let Some(why) = crate::as_him::refused(&input.text, &planned.tool).or_else(|| crate::show_how::refused(&input.text, &planned.tool)) {
+                            batch_reports.push(why);
+                            break;
+                        }
+                        // Un nombre d'envois et une heure de fin, comptés ici : une IA ne peut pas en entraîner une autre sans fin.
+                        if planned.tool == "ask_ai" && let Err(why) = crate::colleague::allow(&input.text, planned.args["ai"].as_str().unwrap_or("")) {
+                            batch_reports.push(format!("- ask_ai NOT RUN: {why}"));
                             break;
                         }
                         if !continuous_mode && !in_static_canvas && let Some(why) = recover.blocks(&planned.tool, &planned.args, last_snap.as_ref()) {
@@ -5351,57 +5373,18 @@ impl AgentHarness {
                                     && crate::linux_gameplay::cookie_origin(s, cookie_opened)
                                     && crate::executor::repeat_game_target(&planned.args, s)
                             });
-                        let approval = if pinned_hwnd.is_none() {
-                            self.executor.approval_label(&planned.tool, &planned.args, last_snap.as_ref()).filter(|l| cfg.confirm_dialog_enabled || crate::consent::always_asks(l))
-                        } else {
-                            None
-                        };
                         #[cfg(target_os = "linux")]
-                        let approval = if repeat_game && approval.is_some() {
-                            if self.confirm_handler.is_none() {
-                                final_summary = "Repeated taps need confirmation.".into();
-                                break 'planning;
-                            }
-                            Some("Repeat taps on the big cookie while the game responds, until Stop".to_owned())
-                        } else { approval };
-                        if let Some(label) = approval {
-                            if let Some(ref handler) = self.confirm_handler {
-                                let h = Arc::clone(handler);
-                                let mut shown = planned.args.clone();
-                                let final_word = crate::consent::always_asks(&label);
-                                shown["name"] = label.into();
-                                if final_word { shown["always_ask"] = true.into(); }
-                                let action_lbl = crate::executor::action_caption(&planned.tool, &shown);
-                                let win_title = last_snap
-                                    .as_ref()
-                                    .map(|s| s.window.title.clone())
-                                    .unwrap_or_default();
-                                let detail = shown.to_string();
-                                let approved = tokio::task::spawn_blocking(move || {
-                                    h(&action_lbl, &win_title, &detail)
-                                })
-                                .await
-                                .unwrap_or(false);
-                                if !approved {
-                                    verification_state = VerificationState::Blocked;
-                                    final_success = false;
-                                    final_summary = format!(
-                                        "Blocked consequential action '{}' — denied in Confirm dialog.",
-                                        planned.tool
-                                    );
-                                    self.traces.push_event(
-                                        &run_id,
-                                        TraceEvent::new(
-                                            step,
-                                            TraceEventKind::LocalDecision,
-                                            "Confirm dialog denied",
-                                            &final_summary,
-                                        ),
-                                    );
-                                    aborted = true;
-                                    break;
-                                }
-                            }
+                        if repeat_game && self.executor.approval_label(&planned.tool, &planned.args, last_snap.as_ref()).is_some() && self.confirm_handler.is_none() {
+                            final_summary = "Repeated taps need confirmation.".into();
+                            break 'planning;
+                        }
+                        if pinned_hwnd.is_none() && !crate::permit::ask(self, &planned.tool, &planned.args, last_snap.as_ref(), &cfg).await {
+                            verification_state = VerificationState::Blocked;
+                            final_success = false;
+                            final_summary = format!("Blocked consequential action '{}' — denied in Confirm dialog.", planned.tool);
+                            self.traces.push_event(&run_id, TraceEvent::new(step, TraceEventKind::LocalDecision, "Confirm dialog denied", &final_summary));
+                            aborted = true;
+                            break;
                         }
                         self.set_status_text(format!("Step {} · {}", step, planned.tool));
                         {
@@ -6019,6 +6002,14 @@ impl AgentHarness {
             m.verification_state = verification_state;
         });
         self.traces.finish_run(&run_id, final_success, &final_summary);
+        if self.hub.commands() {
+            // Autonomie totale : il n'a rien demandé, il raconte.
+            let sent = buadive_core::mission::sent();
+            if final_success && !sent.is_empty() && buadive_core::trust::level(cfg.autonomy()) == buadive_core::trust::Level::Full {
+                final_summary = format!("{} {} {}.", final_summary.trim_end(), buadive_core::persona::say("Messages envoyés :", "Messages sent:"), sent.join(", "));
+            }
+            buadive_core::mission::finish(final_success);
+        }
         {
             let mut st = self.live_status.write();
             st.running = false;
@@ -6075,7 +6066,7 @@ impl AgentHarness {
             let bg_provider = cfg.provider.clone();
             let Gear { model: bg_model, effort: bg_effort } = serving.clone();
             let bg_prompt = build_turn_system_prompt(&cfg, &bg_model, bg_effort);
-            tokio::spawn(async move {
+            buadive_core::halt::spawn(async move {
                 let _ = bg_providers
                     .warm_up_session(bg_provider, &bg_model, bg_effort, &bg_prompt)
                     .await;
@@ -6280,6 +6271,7 @@ impl AgentHarness {
                 }
                 apply_cumulative_voice_update(input, committed_prefix, ev);
                 self.traces.update_goal(run_id, &input.text);
+                if self.hub.commands() { buadive_core::mission::retitle(&input.text); }
                 self.live_status.write().goal = input.text.clone();
                 let label = if ev.is_final {
                     "Final Utterance Steer"

@@ -62,8 +62,8 @@ pub struct ConfirmRequest {
 pub enum ConfirmOutcome {
     Approved,
     Denied,
-    /// Approves this action AND toggles Bypass Action Permissions ON (`confirm_dialog_enabled = false`).
-    BypassAll,
+    /// Oui, et ne plus demander pour envoyer dans cette appli.
+    Always,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,10 +71,15 @@ pub enum HitBtn {
     None,
     Allow,
     Deny,
-    BypassAll,
+    Always,
 }
 
 impl ConfirmRequest {
+    /// L'appli pour laquelle « toujours » est proposé. Rien pour un achat, une suppression ou un contrat.
+    pub fn grant_app(&self) -> Option<String> {
+        let v: serde_json::Value = serde_json::from_str(&self.detail).ok()?;
+        v["grant_app"].as_str().map(str::trim).filter(|a| !a.is_empty() && v["always_ask"] != true).map(str::to_string)
+    }
     #[allow(dead_code)]
     pub fn format_body(&self) -> String {
         let mut s = format!(
@@ -104,6 +109,10 @@ fn is_refusal(word: &str) -> bool {
 /// Classifies a live spoken phrase heard while the confirmation card is active.
 #[allow(dead_code)]
 pub fn classify_voice_approval(transcript: &str) -> Option<ConfirmOutcome> {
+    // « Oui toujours », « always » : la troisième réponse de la carte. « Non, jamais » reste un refus.
+    let said = buadive_core::french::fold(transcript);
+    let words: Vec<&str> = said.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    if words.iter().any(|w| matches!(*w, "toujours" | "always")) && words.len() <= 9 && !words.iter().any(|w| matches!(*w, "non" | "no" | "pas" | "not" | "jamais" | "never" | "stop" | "don" | "annule")) { return Some(ConfirmOutcome::Always); }
     // Before the English words, because "Okay, jangan" is a refusal.
     if let Some(approved) = buadive_core::indonesian::answer(transcript) {
         return Some(if approved { ConfirmOutcome::Approved } else { ConfirmOutcome::Denied });
@@ -149,7 +158,7 @@ pub fn classify_voice_approval(transcript: &str) -> Option<ConfirmOutcome> {
     }
     if rest != clean {
         let refused = rest.split_whitespace().any(|t| is_refusal(t) || matches!(t, "not" | "never" | "dont"));
-        return Some(if refused { ConfirmOutcome::Denied } else { ConfirmOutcome::BypassAll });
+        return Some(if refused { ConfirmOutcome::Denied } else { ConfirmOutcome::Always });
     }
 
     let tokens: Vec<&str> = clean.split_whitespace().collect();
@@ -256,7 +265,7 @@ fn btn_rects() -> (
     // Logical coordinates inside (CARD_W x CARD_H)
     let by = CARD_H as f32 - 46.0;
     let bh = 30.0;
-    let bypass = (18.0, by, 108.0, bh);
+    let bypass = (18.0, by, 200.0, bh);
     let deny = (CARD_W as f32 - 186.0, by, 76.0, bh);
     let allow = (CARD_W as f32 - 100.0, by, 82.0, bh);
     (bypass, deny, allow)
@@ -271,7 +280,7 @@ fn hit_test(lx: f32, ly: f32) -> HitBtn {
     } else if in_rect(deny) {
         HitBtn::Deny
     } else if in_rect(bypass) {
-        HitBtn::BypassAll
+        HitBtn::Always
     } else {
         HitBtn::None
     }
@@ -386,7 +395,7 @@ pub fn render_confirm_card_pixmap(
     let hint_text = if !heard.trim().is_empty() {
         truncate_to_width(&format!("{} \"{}\"", crate::lang::tr("Heard:"), heard.trim()), 180.0 * scale, 10.5 * scale, font_reg)
     } else if voice_listening {
-        crate::lang::tr("Say \"Yes\" or \"No\"").into_owned()
+        crate::lang::tr(if req.grant_app().is_some() { "Say \"Yes\", \"Always\" or \"No\"" } else { "Say \"Yes\" or \"No\"" }).into_owned()
     } else {
         crate::lang::tr("Y = Allow · Esc = Deny").into_owned()
     };
@@ -457,8 +466,9 @@ pub fn render_confirm_card_pixmap(
     let (bypass_r, deny_r, allow_r) = btn_rects();
 
     // Bypass all (muted ghost pill)
-    if let Some(p) = rounded_rect(bypass_r.0, bypass_r.1, bypass_r.2, bypass_r.3, 9.0) {
-        let bg = if hover == HitBtn::BypassAll {
+    let grant = req.grant_app();
+    if let Some(p) = grant.as_ref().and_then(|_| rounded_rect(bypass_r.0, bypass_r.1, bypass_r.2, bypass_r.3, 9.0)) {
+        let bg = if hover == HitBtn::Always {
             Color::from_rgba8(34, 34, 40, 255)
         } else {
             Color::from_rgba8(20, 20, 24, 255)
@@ -468,8 +478,8 @@ pub fn render_confirm_card_pixmap(
         paint.set_color(Color::from_rgba8(44, 44, 52, 255));
         pm.stroke_path(&p, &paint, &Stroke { width: 1.0, ..Stroke::default() }, tr, None);
     }
-    if let Some(fr) = font_reg {
-        let lbl = &*crate::lang::tr("Bypass all");
+    if let (Some(fr), Some(app)) = (font_reg, &grant) {
+        let lbl = &*truncate_to_width(&crate::lang::tr(&format!("Always for {app}")), (bypass_r.2 - 14.0) * scale, 11.5 * scale, Some(fr));
         let tw = measure_text(lbl, 11.5 * scale, Some(fr)) / scale;
         draw_text(
             &mut pm,
@@ -478,7 +488,7 @@ pub fn render_confirm_card_pixmap(
             11.5 * scale,
             ((bypass_r.0 + (bypass_r.2 - tw) * 0.5) * scale).round() as i32,
             ((bypass_r.1 + 19.0) * scale).round() as i32,
-            if hover == HitBtn::BypassAll { (236, 236, 240) } else { (152, 152, 162) },
+            if hover == HitBtn::Always { (236, 236, 240) } else { (152, 152, 162) },
         );
     }
 
@@ -663,10 +673,11 @@ unsafe extern "system" fn confirm_wnd_proc(
                 let mut g = state_slot().lock();
                 if let Some(st) = g.as_mut() {
                     let btn = hit_test(x / st.scale, y / st.scale);
+                    let btn = if btn == HitBtn::Always && st.req.grant_app().is_none() { HitBtn::None } else { btn };
                     let out = match btn {
                         HitBtn::Allow => Some(ConfirmOutcome::Approved),
                         HitBtn::Deny => Some(ConfirmOutcome::Denied),
-                        HitBtn::BypassAll => Some(ConfirmOutcome::BypassAll),
+                        HitBtn::Always => Some(ConfirmOutcome::Always),
                         HitBtn::None => None,
                     };
                     if out.is_some() {
@@ -762,7 +773,7 @@ fn confirm_script(req: &ConfirmRequest) -> String {
         .replace('"', "\\\"")
         .replace('\n', "\\n");
     format!(
-        "button returned of (display dialog \"{body}\" with title \"{NAME} — Confirm\" buttons {{\"Bypass all\", \"Deny\", \"Allow\"}} default button \"Deny\" cancel button \"Deny\")"
+        "button returned of (display dialog \"{body}\" with title \"{NAME} — Confirm\" buttons {{\"Deny\", \"Allow\"}} default button \"Deny\" cancel button \"Deny\")"
     )
 }
 
@@ -781,9 +792,7 @@ pub fn request_human_confirmation_live(
     match out {
         Ok(o) if o.status.success() => {
             let txt = String::from_utf8_lossy(&o.stdout);
-            if txt.contains("Bypass") {
-                ConfirmOutcome::BypassAll
-            } else if txt.contains("Allow") {
+            if txt.contains("Allow") {
                 ConfirmOutcome::Approved
             } else {
                 ConfirmOutcome::Denied
@@ -924,7 +933,7 @@ mod tests {
             assert_eq!(classify_voice_approval(no), Some(ConfirmOutcome::Denied), "{no}");
         }
         for bypass in ["bypass all", "always allow", "stop asking", "bypass permissions"] {
-            assert_eq!(classify_voice_approval(bypass), Some(ConfirmOutcome::BypassAll), "{bypass}");
+            assert_eq!(classify_voice_approval(bypass), Some(ConfirmOutcome::Always), "{bypass}");
         }
         assert_eq!(classify_voice_approval("um let me see"), None);
     }
@@ -942,7 +951,7 @@ mod tests {
             "Stop asking", "Don't ask again", "Do not ask again", "Yes, don't ask again",
             "Always allow, don't ask again", "Bypass all and stop asking",
         ] {
-            assert_eq!(classify_voice_approval(bypass), Some(ConfirmOutcome::BypassAll), "{bypass}");
+            assert_eq!(classify_voice_approval(bypass), Some(ConfirmOutcome::Always), "{bypass}");
         }
     }
 
@@ -994,7 +1003,7 @@ mod tests {
 
         let mut answer = SpokenAnswer::default();
         assert_eq!(answer.update("always allow", at(0)), None);
-        assert_eq!(answer.update("always allow", at(900)), Some(ConfirmOutcome::BypassAll));
+        assert_eq!(answer.update("always allow", at(900)), Some(ConfirmOutcome::Always));
     }
 
     #[cfg(target_os = "macos")]
@@ -1091,7 +1100,7 @@ sys.exit(answer if answer in (11, 12) else 10)
                 let _ = child.wait();
                 return Ok(match choice {
                     ConfirmOutcome::Approved => 11,
-                    ConfirmOutcome::BypassAll => 12,
+                    ConfirmOutcome::Always => 12,
                     _ => 10,
                 });
             }
@@ -1105,7 +1114,7 @@ sys.exit(answer if answer in (11, 12) else 10)
     let response = request();
     match response {
         Ok(11) => ConfirmOutcome::Approved,
-        Ok(12) => ConfirmOutcome::BypassAll,
+        Ok(12) => ConfirmOutcome::Always,
         _ => ConfirmOutcome::Denied,
     }
 }

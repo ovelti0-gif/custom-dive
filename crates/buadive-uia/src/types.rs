@@ -634,6 +634,21 @@ pub fn truncate_str(s: &str, max_chars: usize) -> String {
     }
 }
 
+/// Une lecture étroite pour suivre un travail en fond. Rien du texte de la page.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Glance {
+    pub title: String,
+    pub address: String,
+    /// Seulement les boutons dont le nom était demandé, en minuscules.
+    pub buttons: Vec<String>,
+    /// Noms des champs, jamais leur contenu.
+    pub fields: Vec<String>,
+    /// La zone d'écriture a été reconnue autrement.
+    pub writable: bool,
+    /// Barre de progression, de 0 à 100.
+    pub progress: Option<f32>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

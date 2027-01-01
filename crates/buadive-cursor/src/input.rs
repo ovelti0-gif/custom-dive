@@ -1,4 +1,5 @@
 use buadive_core::brand::NAME;
+use buadive_core::halt;
 use anyhow::{anyhow, Result};
 use parking_lot::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
@@ -55,6 +56,31 @@ fn track_button_down(btn: MouseButton) {
 fn untrack_button(btn: MouseButton) {
     HELD_BUTTONS.lock().retain(|&b| b != btn);
 }
+
+/// Au début de chaque geste. Refusé pendant un arrêt ; ensuite, chaque envoi du geste repasse par `halt::act`.
+fn begin() -> Result<halt::Here> {
+    halt::releases_with(|| { emergency_release_all_inputs(); });
+    #[cfg(windows)]
+    if buadive_core::zones::any() && let Some((process, title)) = front_window() { buadive_core::zones::window(&process, &title)?; }
+    Ok(halt::gesture()?)
+}
+/// Le programme et le titre de la fenêtre devant. Le nom du programme se garde tant que la fenêtre ne change pas.
+#[cfg(windows)]
+fn front_window() -> Option<(String, String)> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId};
+    static LAST: Mutex<(isize, String)> = Mutex::new((0, String::new()));
+    let (h, mut pid, mut buf) = (unsafe { GetForegroundWindow() }, 0, [0u16; 260]);
+    if h.0.is_null() { return None; }
+    let n = unsafe { GetWindowTextW(h, &mut buf) }.max(0) as usize;
+    let mut last = LAST.lock();
+    if last.0 != h.0 as isize { unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); } *last = (h.0 as isize, crate::desk::exe_of(pid).map(|e| crate::desk::stem(&e)).unwrap_or_default()); }
+    Some((last.1.clone(), String::from_utf16_lossy(&buf[..n])))
+}
+/// Cette touche est-elle encore à lâcher ? Après un arrêt, elle l'a déjà été : l'utilisateur la tient peut-être lui-même.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn still_down(key: u16) -> bool { let mut g = HELD_KEYS.lock(); let n = g.len(); g.retain(|&k| k != key); g.len() < n }
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn button_still_down(btn: MouseButton) -> bool { let mut g = HELD_BUTTONS.lock(); let n = g.len(); g.retain(|&b| b != btn); g.len() < n }
 
 /// Returns `(held_keys, held_mouse_buttons)` currently tracked as pressed by Dive.
 pub fn held_inputs_count() -> (usize, usize) {

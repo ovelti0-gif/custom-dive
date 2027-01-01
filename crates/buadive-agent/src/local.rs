@@ -20,6 +20,7 @@ fn command(goal: &str) -> String {
         .or_else(|| buadive_core::arabic::command(goal))
         .or_else(|| buadive_core::romanian::command(goal))
         .or_else(|| buadive_core::french::command(goal))
+        .or_else(|| buadive_core::english::command(goal))
         // Only acts when an installed program has this name.
         .or_else(|| buadive_core::french::program_name(goal).map(|name| format!("open {name}")))
     {
@@ -575,15 +576,15 @@ const BACK: &str = "cmd+[";
 #[cfg(target_os = "macos")]
 const FORWARD: &str = "cmd+]";
 #[cfg(target_os = "macos")]
-const REDO: &str = "cmd+shift+z";
+pub(crate) const REDO: &str = "cmd+shift+z";
 #[cfg(not(target_os = "macos"))]
 const BACK: &str = "alt+left";
 #[cfg(not(target_os = "macos"))]
 const FORWARD: &str = "alt+right";
 #[cfg(not(target_os = "macos"))]
-const REDO: &str = "ctrl+y";
+pub(crate) const REDO: &str = "ctrl+y";
 
-fn key(letter: &str) -> String {
+pub(crate) fn key(letter: &str) -> String {
     format!("{}+{letter}", if cfg!(target_os = "macos") { "cmd" } else { "ctrl" })
 }
 
@@ -1901,7 +1902,7 @@ fn everyday_french_phrases_need_no_model() {
         ("Mets en pause cette vidéo", "hotkey", ""),
         ("Ouvre mon feed YouTube", "open_url", "youtube.com"),
         ("Ouvre YouTube Studio", "open_url", "studio.youtube.com"),
-        ("Sky, ferme la page", "hotkey", "ctrl+w"),
+        ("Sky, ferme la page", "hotkey", if cfg!(target_os = "macos") { "cmd+w" } else { "ctrl+w" }),
     ] {
         // « Pause » dépend de ce qui est à l'écran : seul le texte anglais est contrôlé ici.
         if part.is_empty() { assert_eq!(command(phrase), "pause", "{phrase}"); continue; }
@@ -1910,5 +1911,21 @@ fn everyday_french_phrases_need_no_model() {
     }
     for phrase in ["Réduis le texte de moitié", "Dis à Sky que je suis là", "Réduis pas la fenêtre", "Ouvre la vidéo de Skype"] {
         assert!(run(phrase).is_none(), "{phrase}: {:?}", run(phrase));
+    }
+}
+
+#[test]
+fn every_english_form_has_a_local_gesture() {
+    // La lecture et le plein écran dépendent de ce qui est devant : `playback` et le son de Windows s'en chargent.
+    const PLAYER: &[&str] = &["pause", "play", "fullscreen", "exit fullscreen"];
+    #[cfg(not(windows))]
+    const PLAYER_HERE: &[&str] = &["minimize all windows", "minimize window", "maximize window"];
+    #[cfg(windows)]
+    const PLAYER_HERE: &[&str] = &[];
+    for form in buadive_core::english::forms().filter(|f| !PLAYER.contains(f) && !PLAYER_HERE.contains(f)) {
+        assert!(launch(form).is_some(), "{form}");
+    }
+    for (said, tool) in [("Could you go back a page, please?", "hotkey"), ("Keep scrolling", "scroll"), ("Pull up the calculator", "open_app"), ("Take me to the bottom of the page", "hotkey")] {
+        assert_eq!(launch(said).map(|l| l.0), Some(tool), "{said}");
     }
 }

@@ -249,6 +249,8 @@ pub struct CompanionState {
     custom_test_edit: TextEdit,
     model_edit: TextEdit,
     hotkey_edit: TextEdit,
+    /// Nom d'un dossier ou d'une appli à interdire.
+    limit_edit: TextEdit,
     openai_key_edit: TextEdit,
     openai_url_edit: TextEdit,
     anthropic_key_edit: TextEdit,
@@ -336,6 +338,7 @@ impl CompanionState {
             custom_test_edit: TextEdit::new("Open Calculator and compute 57 * 8"),
             model_edit: TextEdit::new(&cfg.model),
             hotkey_edit: TextEdit::new(&cfg.hotkeys.toggle_notch),
+            limit_edit: TextEdit::new(""),
             openai_key_edit: TextEdit::new(&cfg.api().openai_api_key),
             openai_url_edit: TextEdit::new(&cfg.api().openai_base_url),
             anthropic_key_edit: TextEdit::new(&cfg.api().anthropic_api_key),
@@ -490,6 +493,7 @@ impl CompanionState {
             custom_test_edit: TextEdit::new("Open Calculator and compute 57 * 8"),
             model_edit: TextEdit::new(&cfg.model),
             hotkey_edit: TextEdit::new(&cfg.hotkeys.toggle_notch),
+            limit_edit: TextEdit::new(""),
             openai_key_edit: TextEdit::new(""),
             openai_url_edit: TextEdit::new(""),
             anthropic_key_edit: TextEdit::new(""),
@@ -845,7 +849,7 @@ impl CompanionState {
     }
 
     fn open_page(&mut self, url: &str) {
-        if let Err(e) = buadive_cursor::AppCatalog::open_url(url) { self.toast = Some(crate::lang::error(&e)); }
+        if let Err(e) = buadive_core::halt::by_hand(|| buadive_cursor::AppCatalog::open_url(url)) { self.toast = Some(crate::lang::error(&e)); }
     }
 
     /// Seulement quand notre clé de signature est posée (voir updates.rs).
@@ -1224,7 +1228,7 @@ impl CompanionState {
         if let Some(ref deps) = self.deps {
             let _ = buadive_cursor::emergency_release_all_inputs();
             deps.harness.lens.clear();
-            deps.hub.stop_everything();
+            deps.hub.stop_everything(buadive_core::halt::Why::Button);
             deps.voice.speech_guard().cancel_on_barge_in();
             deps.voice.stop_listening();
             self.voice_ui = deps.companion_voice();

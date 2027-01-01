@@ -128,6 +128,7 @@ pub fn alive(hwnd: isize) -> bool { unsafe { IsWindow(raw(hwnd)).as_bool() } }
 /// Range la fenêtre, sans lui donner le clavier. Rend la place vraiment prise : certaines applis ont une taille minimale.
 pub fn place(hwnd: isize, to: Area) -> Option<Area> {
     let h = raw(hwnd);
+    buadive_core::halt::check("ranger").ok()?;
     unsafe {
         if IsHungAppWindow(h).as_bool() { return None; }
         if IsIconic(h).as_bool() || IsZoomed(h).as_bool() {
@@ -157,7 +158,9 @@ pub fn place(hwnd: isize, to: Area) -> Option<Area> {
 }
 
 /// Devant les autres, sans prendre le clavier.
-pub fn raise(hwnd: isize) {
+pub fn raise(hwnd: isize) { if buadive_core::halt::check("montrer").is_ok() { lift(hwnd); } }
+/// Nos propres fenêtres : rien à demander.
+pub(crate) fn lift(hwnd: isize) {
     let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
     unsafe {
         let _ = SetWindowPos(raw(hwnd), HWND_TOPMOST, 0, 0, 0, 0, flags);
@@ -167,12 +170,13 @@ pub fn raise(hwnd: isize) {
 
 /// Montre une fenêtre déjà ouverte.
 pub fn show(hwnd: isize) {
+    if buadive_core::halt::check("montrer").is_err() { return; }
     unsafe { if IsIconic(raw(hwnd)).as_bool() { let _ = ShowWindowAsync(raw(hwnd), SW_RESTORE); } }
     raise(hwnd);
 }
 
 /// Demande poliment de se fermer. L'appli garde le droit de refuser ou de poser une question.
-pub fn ask_to_close(hwnd: isize) -> bool { unsafe { PostMessageW(raw(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok() } }
+pub fn ask_to_close(hwnd: isize) -> bool { buadive_core::halt::check("fermer").is_ok() && unsafe { PostMessageW(raw(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok() } }
 
 #[derive(Clone)]
 pub struct Before { hwnd: isize, pid: u32, place: WINDOWPLACEMENT }
@@ -190,6 +194,7 @@ pub fn remember(hwnd: isize) -> Option<Before> {
 
 /// Remet une fenêtre comme elle était. Faux si elle n'existe plus.
 pub fn put_back(b: &Before) -> bool {
+    if buadive_core::halt::check("ranger").is_err() { return false; }
     let mut pid = 0;
     unsafe {
         GetWindowThreadProcessId(raw(b.hwnd), Some(&mut pid));

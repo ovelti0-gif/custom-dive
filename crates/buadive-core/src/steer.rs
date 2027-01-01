@@ -71,6 +71,9 @@ pub struct SteerEvent {
     /// Queue boundary for Stop, independent of plan revisions within a task.
     #[serde(skip)]
     pub queued_epoch: Option<u64>,
+    /// Combien d'arrêts avaient eu lieu quand cette phrase a été dite. Un arrêt depuis : elle ne lance plus rien.
+    #[serde(skip)]
+    pub stops: Option<u64>,
     /// Whether this event's transcript text changed relative to the previous emitted event
     /// in the same utterance (false on unchanged final end-of-utterance confirmations).
     #[serde(default = "default_true_bool")]
@@ -115,6 +118,7 @@ impl SteerEvent {
             intent_generation: 0,
             #[cfg(target_os = "linux")]
             queued_epoch: None,
+            stops: None,
             text_changed: true,
             source: SteerSource::VoicePartial,
             text,
@@ -143,6 +147,7 @@ impl SteerEvent {
             intent_generation: 0,
             #[cfg(target_os = "linux")]
             queued_epoch: None,
+            stops: None,
             text_changed: true,
             source: SteerSource::VoiceFinal,
             text,
@@ -174,6 +179,7 @@ impl SteerEvent {
             intent_generation: 0,
             #[cfg(target_os = "linux")]
             queued_epoch: None,
+            stops: None,
             text_changed: false,
             source: SteerSource::VoiceFinal,
             text,
@@ -202,6 +208,7 @@ impl SteerEvent {
             intent_generation: 0,
             #[cfg(target_os = "linux")]
             queued_epoch: None,
+            stops: None,
             text_changed: true,
             source: SteerSource::TextPartial,
             text,
@@ -230,6 +237,7 @@ impl SteerEvent {
             intent_generation: 0,
             #[cfg(target_os = "linux")]
             queued_epoch: None,
+            stops: None,
             text_changed: true,
             source: SteerSource::TextFinal,
             text,
@@ -258,6 +266,7 @@ impl SteerEvent {
             intent_generation: 0,
             #[cfg(target_os = "linux")]
             queued_epoch: None,
+            stops: None,
             text_changed: true,
             source: SteerSource::DomChange,
             text,
@@ -286,6 +295,7 @@ impl SteerEvent {
             intent_generation: 0,
             #[cfg(target_os = "linux")]
             queued_epoch: None,
+            stops: None,
             text_changed: true,
             source: SteerSource::SystemRecovery,
             text: raw_s.clone(),
@@ -477,6 +487,15 @@ pub fn pointing_question(request: &str) -> bool {
     .any(|phrase| words.strip_prefix(phrase).is_some_and(|tail| tail.is_empty() || tail.starts_with(' ')))
 }
 
+/// Une phrase comprise sur place, et le nombre d'arrêts au moment où elle a été dite.
+#[derive(Debug, Clone)]
+pub struct Said {
+    pub text: String,
+    pub stops: u64,
+    /// Peut-être un arrêt, les mots ne suffisent pas : tout est figé en attendant que l'agent comprenne la phrase.
+    pub unsure: bool,
+}
+
 type PointReader = dyn Fn(&str) -> Option<(i32, i32, isize)> + Send + Sync;
 
 /// Coordinates real-time mid-flight steers and instant emergency abort across UI, Voice, UIA, and Agent.
@@ -485,7 +504,9 @@ pub struct SteeringHub {
     point_reader: Option<Arc<PointReader>>,
     tx: broadcast::Sender<SteerEvent>,
     app_tx: broadcast::Sender<AppCommand>,
-    daily_tx: broadcast::Sender<String>,
+    daily_tx: broadcast::Sender<Said>,
+    /// Le centre de l'application : son arrêt ferme la porte des gestes pour tout le programme.
+    main: bool,
     cancel_flag: Arc<AtomicBool>,
     cancel_epoch: Arc<AtomicU64>,
     intent_generation: Arc<AtomicU64>,
@@ -518,6 +539,7 @@ impl SteeringHub {
             tx,
             app_tx,
             daily_tx,
+            main: false,
             cancel_flag: Arc::new(AtomicBool::new(false)),
             cancel_epoch: Arc::new(AtomicU64::new(0)),
             intent_generation: Arc::new(AtomicU64::new(0)),
@@ -533,6 +555,18 @@ impl SteeringHub {
         }
     }
 
+    /// À appeler une fois, sur le centre de l'application. Les autres (essais, petits travaux à part) n'arrêtent qu'eux-mêmes.
+    pub fn commanding(mut self) -> Self {
+        self.main = true;
+        // Un arrêt décidé ailleurs (Échap, doute sans réponse) réveille aussi la tâche.
+        let hub = self.clone();
+        crate::halt::on_stop("centre", move |_| hub.wake_cancelled());
+        self
+    }
+    pub fn commands(&self) -> bool { self.main }
+    /// Cette phrase a-t-elle été dite avant le dernier arrêt ?
+    pub fn is_stale(&self, event: &SteerEvent) -> bool { self.main && event.stops.is_some_and(|s| s != crate::halt::stops()) }
+
     pub fn subscribe(&self) -> broadcast::Receiver<SteerEvent> {
         self.tx.subscribe()
     }
@@ -546,6 +580,7 @@ impl SteeringHub {
         if event.is_user_intent() && event.text_changed && event.pointer.is_none() {
             event.pointer = self.point_reader.as_ref().and_then(|read| read(&event.text));
         }
+        event.stops.get_or_insert_with(crate::halt::stamp);
         #[cfg(target_os = "linux")]
         let event = {
             let mut event = event;
@@ -566,13 +601,35 @@ impl SteeringHub {
     }
 
     /// Demandes du quotidien comprises sans modèle (routines, fenêtres côte à côte...).
-    pub fn subscribe_daily(&self) -> broadcast::Receiver<String> { self.daily_tx.subscribe() }
+    pub fn subscribe_daily(&self) -> broadcast::Receiver<Said> { self.daily_tx.subscribe() }
 
     /// Vrai si la demande est entièrement comprise ici et prise en charge. Sinon rien n'est envoyé.
     pub fn send_daily(&self, text: &str) -> bool {
         // Compris sur place, ou dit pendant une action sans la changer : une question, « quand tu auras fini »...
-        self.daily_tx.receiver_count() > 0 && (crate::daily::understand(text).is_some() || self.task_active() && crate::daily::talk::beside(text)) && self.daily_tx.send(text.to_string()).is_ok()
+        self.daily_tx.receiver_count() > 0 && (crate::daily::understand(text).is_some() || (self.task_active() || crate::mission::stopped()) && crate::daily::talk::beside(text)) && self.daily_tx.send(Said { text: text.to_string(), stops: crate::halt::stamp(), unsure: false }).is_ok()
     }
+
+    /// Une phrase inquiète pendant une action. `false` : personne pour la comprendre.
+    pub fn ask_meaning(&self, text: &str) -> bool {
+        self.daily_tx.receiver_count() > 0 && self.daily_tx.send(Said { text: text.to_string(), stops: crate::halt::stamp(), unsure: true }).is_ok()
+    }
+    /// Applique ce que l'oreille a compris. `true` : c'est un arrêt.
+    pub fn obey(&self, verdict: crate::halt::ear::Verdict, text: &str) -> bool {
+        use crate::halt::{self, ear::{Verdict::*, HELD}, Why};
+        match verdict {
+            Nothing => false,
+            Freeze => { halt::doubt(HELD + std::time::Duration::from_secs(1)); false }
+            GoOn => { halt::go_on(); false }
+            Stop { listen } => { self.cancel(if listen { Why::Surprise } else { Why::Voice }); true }
+            Ask => {
+                halt::doubt(std::time::Duration::from_secs(7));
+                if self.ask_meaning(text) { return false; }
+                self.cancel(Why::Doubt);
+                true
+            }
+        }
+    }
+    pub fn busy(&self) -> bool { self.task_active() || crate::daily::work::any_job() }
 
     pub fn with_early_start(mut self, ready: impl Fn(&str) -> bool + Send + Sync + 'static) -> Self {
         self.early_start = Some(Arc::new(ready));
@@ -584,10 +641,10 @@ impl SteeringHub {
     pub fn speaking(&self) -> bool { self.speaking.load(Ordering::Acquire) }
 
     /// Arrêt demandé à la main (Échap, bouton) : la liste qui attendait un top s'oublie aussi.
-    pub fn stop_everything(&self) {
+    pub fn stop_everything(&self, why: crate::halt::Why) {
         crate::daily::top::forget();
         crate::daily::work::stop_jobs();
-        self.request_cancel();
+        self.cancel(why);
     }
 
     pub fn set_task_active(&self, active: bool) {
@@ -643,7 +700,20 @@ impl SteeringHub {
         self.intent_generation.fetch_add(1, Ordering::SeqCst) + 1
     }
 
-    pub fn request_cancel(&self) {
+    pub fn request_cancel(&self) { self.cancel(crate::halt::Why::Voice); }
+    /// La porte se ferme d'abord : tout le reste peut prendre son temps.
+    pub fn cancel(&self, why: crate::halt::Why) {
+        let before = self.cancel_epoch();
+        if self.main { crate::halt::stop(why); }
+        if self.cancel_epoch() == before { self.wake_cancelled(); }
+    }
+    /// La tâche s'arrête, mais ce n'est pas l'utilisateur qui l'a demandé : temps écoulé, début de phrase mal compris.
+    /// `expire` : ses gestes déjà partis dans d'autres fils sont périmés aussi.
+    pub fn cancel_run(&self, expire: bool) {
+        if self.main && expire { crate::halt::expire(); }
+        self.wake_cancelled();
+    }
+    fn wake_cancelled(&self) {
         self.cancel_epoch.fetch_add(1, Ordering::SeqCst);
         self.intent_generation.fetch_add(1, Ordering::SeqCst);
         self.cancel_flag.store(true, Ordering::SeqCst);

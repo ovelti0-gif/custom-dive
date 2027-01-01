@@ -176,7 +176,7 @@ pub fn cookie_origin(snap: &UiSnapshot, opened: bool) -> bool {
 // worker can finish after cancellation, but is incapable of sending input.
 async fn observe(win: &WindowInfo, mut controller: Controller) -> Result<(Controller, Step)> {
     let expected = win.clone();
-    tokio::task::spawn_blocking(move || {
+    buadive_core::halt::blocking(move || {
         ensure!(
             buadive_uia::foreground_window().is_some_and(|w| same_window(&expected, &w)),
             "Game lost focus"

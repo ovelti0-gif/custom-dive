@@ -858,7 +858,9 @@ for line in sys.stdin:
         let low = ReasoningEffort::Low;
         let play = async |by_habit: bool| {
             let client = Arc::new(WarmClaudeClient::for_test_exe(python_shim(&script)));
-            let id = |p: &Option<LiveClaudeProcess>| p.as_ref().map(|p| Arc::as_ptr(&p.child) as usize);
+            // Chaque programme vu est retenu : sans cela, l'adresse d'un programme fermé resservait au suivant et deux n'en faisaient qu'un.
+            let held = std::cell::RefCell::new(Vec::new());
+            let id = |p: &Option<LiveClaudeProcess>| p.as_ref().map(|p| { let at = Arc::as_ptr(&p.child) as usize; if !held.borrow().iter().any(|c| Arc::as_ptr(c) as usize == at) { held.borrow_mut().push(p.child.clone()); } at });
             let (mut seen, mut cold, mut turns) = (std::collections::HashSet::new(), 0, 0);
             for ask in 0..12 {
                 // Il commence à parler.

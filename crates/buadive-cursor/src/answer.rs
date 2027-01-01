@@ -4,6 +4,7 @@ pub mod flow;
 pub mod ink;
 mod paint;
 pub mod text;
+pub mod tries;
 pub mod view;
 #[cfg(windows)]
 mod window;
@@ -12,8 +13,9 @@ use buadive_core::config::AnswerStyle;
 use parking_lot::Mutex;
 use std::time::Duration;
 pub use view::{Tone, View};
+pub use tries::{hide_tries, show_tries};
 #[cfg(windows)]
-pub use window::{clear_caption, show_caption, stream_caption};
+pub use window::{clear_caption, forget_place, show_caption, stream_caption};
 #[cfg(windows)]
 pub(crate) use window::{let_through, system_animates};
 #[cfg(not(windows))]
@@ -26,6 +28,9 @@ static STYLE: Mutex<AnswerStyle> = Mutex::new(AnswerStyle::Glass);
 pub fn set_answer_style(style: AnswerStyle) { *STYLE.lock() = style; }
 #[allow(dead_code)]
 pub(crate) fn style() -> AnswerStyle { *STYLE.lock() }
+/// Le style en place : celui qu'il a demandé, sinon l'un des trois d'origine.
+#[allow(dead_code)]
+pub(crate) fn bubble() -> buadive_core::style::Bubble { buadive_core::style::chosen().map_or_else(|| buadive_core::style::Bubble::of(style()), |l| l.bubble) }
 
 /// Assez long pour lire, en comptant le temps de la remarquer.
 pub fn reading_time(text: &str) -> Duration {
@@ -37,6 +42,14 @@ static SHOWN: Mutex<(Vec<Area>, u64)> = Mutex::new((Vec::new(), 0));
 pub(crate) fn avoid(areas: Vec<Area>) { let mut s = SHOWN.lock(); if s.0 != areas { *s = (areas, s.1 + 1); } }
 #[allow(dead_code)]
 pub(crate) fn avoided() -> (Vec<Area>, u64) { SHOWN.lock().clone() }
+
+/// Milieu du haut de la réponse, d'après la place du style. Au centre sans choix.
+#[allow(dead_code)]
+fn home(at: Option<buadive_core::style::Place>, s: Area, w: i32, h: i32, air: i32) -> (i32, i32) {
+    use buadive_core::style::Place::*;
+    let (cx, cy) = ((s.0 + s.2) / 2, (s.1 + s.3 - h) / 2);
+    match at { None | Some(Center) => (cx, cy), Some(Top) => (cx, s.1 + air), Some(Bottom) => (cx, s.3 - h - air), Some(Left) => (s.0 + w / 2 + air, cy), Some(Right) => (s.2 - w / 2 - air, cy) }
+}
 
 /// Garde toute la réponse dans l'écran (gauche, haut, droite, bas).
 #[allow(dead_code)]

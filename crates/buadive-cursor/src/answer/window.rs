@@ -1,6 +1,6 @@
 //! La fenêtre des réponses. Rien à l'écran : pas de fenêtre, pas un réveil.
 use super::view::{Tone, View};
-use super::{avoided, keep_inside, place, style, Area};
+use super::{avoided, bubble, keep_inside, place, Area};
 use crate::panel::{escape_down, monitor_at, scale_at, Panel};
 use crate::screenshot::capture_exact;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
@@ -61,6 +61,8 @@ pub(crate) fn let_through() { solid(false); }
 fn place_file() -> std::path::PathBuf {
     buadive_core::paths::config_root().join(buadive_core::brand::DATA_FOLDER).join("answer-position.txt")
 }
+/// Un style vient de choisir une place : elle remplace celle de la souris.
+pub fn forget_place() { let _ = std::fs::remove_file(place_file()); }
 /// Milieu du haut de la réponse, choisi par l'utilisateur.
 fn saved_place() -> Option<(i32, i32)> {
     let text = std::fs::read_to_string(place_file()).ok()?;
@@ -93,10 +95,11 @@ impl Shown {
         let near = saved.or_else(crate::cursor_pos).unwrap_or((0, 0));
         let screen = monitor_at(near.0, near.1)?;
         let k = scale_at((screen.0 + screen.2) / 2, (screen.1 + screen.3) / 2);
-        let view = View::new(style(), k, (screen.2 - screen.0, screen.3 - screen.1), Tone::DARK, text, whole, system_animates(), now)?;
+        let look = bubble();
+        let view = View::new(&look, k, (screen.2 - screen.0, screen.3 - screen.1), Tone::DARK, text, whole, system_animates(), now)?;
         let panel = Panel::new("CustomDiveAnswer", concat!(buadive_core::product!(), " Answer")).ok()?;
         let tall = view.size().1 - 2 * view.margin();
-        let home = saved.unwrap_or(((screen.0 + screen.2) / 2, (screen.1 + screen.3 - tall) / 2));
+        let home = saved.unwrap_or_else(|| super::home(look.place, screen, view.size().0 - 2 * view.margin(), tall, (48. * k) as i32));
         let mut s = Self { view, panel, screen, k, home, at: home, end: None, leaving: None, since: now, painted: 0., toned: now, drawn: now, aside: u64::MAX };
         s.settle();
         s.look_behind(None);
@@ -215,7 +218,7 @@ fn run(rx: mpsc::Receiver<Message>) {
                 drag = None;
                 unsafe { let _ = ReleaseCapture(); }
                 if s.at == at {
-                    if let Some(url) = s.view.link_at(x, y).map(str::to_owned) { if let Err(e) = crate::AppCatalog::open_url(&url) { tracing::warn!("{e:#}"); } }
+                    if let Some(url) = s.view.link_at(x, y).map(str::to_owned) { if let Err(e) = buadive_core::halt::by_hand(|| crate::AppCatalog::open_url(&url)) { tracing::warn!("{e:#}"); } }
                 } else {
                     let (m, (w, h)) = (s.view.margin(), s.view.size());
                     let middle = (s.at.0 + w / 2, s.at.1 + h / 2);

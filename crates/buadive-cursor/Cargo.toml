@@ -11,12 +11,21 @@ base64.workspace = true
 buadive-core.workspace = true
 fontdue.workspace = true
 image.workspace = true
+memmap2 = "0.9"
 parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tiny-skia.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+ttf-parser = "0.25"
+
+[features]
+rehearsal = ["buadive-core/rehearsal"]
+
+[[test]]
+name = "halt"
+required-features = ["rehearsal"]
 
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true

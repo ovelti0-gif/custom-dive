@@ -103,19 +103,12 @@ pub(crate) fn approval_label(
         // Chaque branche vérifie elle-même : destinataire nommé, boutons sensibles refusés (branches.rs).
         "parallel" | "look_up" => None,
         // Lecture du web dans une page à part, réglage d'un site, et IA que l'utilisateur a nommée (vérifié avant, colleague::named).
-        "briefing" | "site_rule" | "ask_ai" => None,
+        "briefing" | "site_rule" | "off_limits" | "style" | "ask_ai" | "reply_for_me" => None,
         "drag_drop" => None,
         "window_control" | "focus_window" => None,
         // Default-deny any unrecognized/future tool (#62).
         other => Some(format!("run tool '{other}'")),
     }
-}
-
-/// Demandé même si l'utilisateur a coupé les confirmations : payer, et effacer pour de bon.
-pub fn always_asks(label: &str) -> bool {
-    let l = format!(" {} ", buadive_core::french::fold(label).split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
-    [" acheter ", " achat ", " payer ", " paiement ", " commander ", " passer la commande ", " passer commande ", " virement ", " virer ", " faire un don ", " s abonner et payer ", " buy ", " pay ", " purchase ", " place order ", " place your order ", " checkout ", " donate ", " transfer money ", " send money ",
-        " supprimer definitivement ", " vider la corbeille ", " supprimer le compte ", " supprimer mon compte ", " delete permanently ", " permanently delete ", " empty recycle bin ", " delete account ", " delete my account ", " shift delete "].iter().any(|w| l.contains(w))
 }
 
 fn is_executable_path(raw: &str) -> bool {
@@ -465,8 +458,8 @@ mod tests {
 
     #[test]
     fn money_and_final_deletions_always_ask() {
-        for l in ["Acheter maintenant", "Payer 12 €", "Buy now", "Passer la commande", "Supprimer définitivement", "shift+delete", "Vider la Corbeille"] { assert!(always_asks(l), "{l}"); }
-        for l in ["Envoyer", "Supprimer la ligne", "S'abonner", "Payments history", "unlabeled control"] { assert!(!always_asks(l), "{l}"); }
+        for l in ["Acheter maintenant", "Payer 12 €", "Buy now", "Passer la commande", "Supprimer définitivement", "shift+delete", "Vider la Corbeille"] { assert!(buadive_core::trust::is_final(l), "{l}"); }
+        for l in ["Envoyer", "Supprimer la ligne", "S'abonner", "Payments history", "unlabeled control"] { assert!(!buadive_core::trust::is_final(l), "{l}"); }
         let s = snap("Boutique", vec![node("e1", "btn", "Acheter maintenant", 0), node("e2", "btn", "Envoyer", 100), node("e3", "btn", "Supprimer", 200)]);
         // Le modèle se trompe de nom ou n'en donne pas : c'est le vrai bouton qui compte.
         for (id, name) in [("e1", "Suivant"), ("e2", "OK"), ("e3", "")] { assert!(approval_label("click", &json!({"id": id, "name": name}), Some(&s), None).is_some(), "{id}"); }

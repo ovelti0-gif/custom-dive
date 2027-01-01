@@ -11,6 +11,8 @@ pub enum AppCommand {
     StopSpeaking,
     HideNotch,
     ShowNotch,
+    /// « Mets-toi en bas à droite. »
+    PlaceNotch(crate::place::Corner),
     OpenWindow,
     /// « Pour les trucs simples utilise Sonnet, pour réfléchir utilise Opus. »
     Models(crate::gears::AutoOrder),
@@ -36,7 +38,7 @@ static PHRASES: LazyLock<Vec<(String, AppCommand)>> = LazyLock::new(|| {
     let mut add = |command, verbs: &[&str], objects: &[&str], after: &str| {
         for verb in verbs {
             for object in objects {
-                out.push((format!("{verb} {object}{after}"), command));
+                out.push((format!("{verb} {object}{after}").trim_end().to_string(), command));
             }
         }
     };
@@ -99,6 +101,10 @@ static PHRASES: LazyLock<Vec<(String, AppCommand)>> = LazyLock::new(|| {
     add(ShowNotch, &["arata", "arata mi", "afiseaza"], &notch_ro, "");
     add(OpenWindow, &["deschide", "arata"],
         &["custom dive", "bua dive", "buadive", "aplicatia bua dive", "fereastra bua dive", "setarile bua dive"], "");
+    // « Cache-toi », « mets-toi en bas à droite ».
+    for hide in ["cache toi", "te cacher", "cache toi un peu", "enleve toi", "enleve toi de la", "enleve toi de lecran", "disparais", "disparait", "disparais de lecran", "va te cacher", "fais toi oublier", "degage de lecran", "pousse toi", "go away", "disappear", "get out of the way", "go hide", "get off my screen"] { add(HideNotch, &[hide], &[""], ""); }
+    for show in ["montre toi", "remontre toi", "te montrer", "reapparais", "reapparait", "refais surface", "affiche toi", "show yourself", "come back", "reappear"] { add(ShowNotch, &[show], &[""], ""); }
+    for (place, corner) in crate::place::PLACES { add(PlaceNotch(*corner), crate::place::VERBS, &[place], ""); }
     // French, without accents or apostrophes: "arrête d'écouter" arrives here as "arrete decouter".
     // "Coupe le micro" often means the one in a call, so that verb needs "ton".
     let notch_fr: Vec<String> = ["notch", "noch", "encoche"].iter()
@@ -116,6 +122,7 @@ static PHRASES: LazyLock<Vec<(String, AppCommand)>> = LazyLock::new(|| {
         // Ce que la reconnaissance entend pour « en veille ».
         "mets toi envahi", "te mettre envahi", "mettre envahi", "mets envahi", "mettons envahi", "mets toi en vieille", "mets toi en vielle", "mets toi en ville", "mets toi en vrille", "te mettre en vieille", "te mettre en vielle", "mettre en vieille", "mettre en vielle", "mets toi en petit",
         "remets toi en petit", "te remettre en petit", "remets toi en rond", "au revoir", "a plus", "a plus tard", "bonne nuit", "a tout a lheure",
+        "go to sleep", "thats all", "that is all", "thats all for now", "that will be all", "thatll be all", "bye", "bye bye", "goodbye", "good night", "see you later", "im done with you", "i dont need you anymore", "ignore me", "im not talking to you", "i wasnt talking to you", "you can rest", "take a break",
         "cest tout", "ce sera tout", "cest tout pour linstant", "cest tout pour le moment", "jai plus besoin de toi", "je nai plus besoin de toi",
         "jai plus besoin", "cest fini pour linstant", "ferme ton micro", "coupe toi",
         "mute moi", "me mute", "me muter", "mets moi en mute", "me mettre en mute", "mute mon micro", "coupe mon micro", "couper mon micro", "mute toi", "te mute",
@@ -166,6 +173,16 @@ struct Scan {
     rest: String,
     /// Ends in "and" or similar, so more is probably coming.
     dangling: bool,
+}
+
+/// L'encoche est cachée : « reviens » ou son nom seul la rappelle. Le reste du temps, « reviens » peut parler d'une page.
+static HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn set_hidden(on: bool) { HIDDEN.store(on, std::sync::atomic::Ordering::Relaxed); }
+pub fn is_hidden() -> bool { HIDDEN.load(std::sync::atomic::Ordering::Relaxed) }
+fn called_back(raw: &str) -> bool {
+    let text = crate::french::fold(raw);
+    let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty() && !matches!(*w, "hey" | "ok" | "allez" | "stp" | "s" | "il" | "te" | "plait" | "please" | "now" | "maintenant" | "tu" | "peux")).collect();
+    !words.is_empty() && words.len() <= 3 && words.iter().all(|w| matches!(*w, "reviens" | "revient" | "revenir" | "sky" | "skai" | "back" | "come" | "t" | "es" | "ou")) && (words.iter().any(|w| matches!(*w, "sky" | "skai")) || words.iter().any(|w| matches!(*w, "reviens" | "revient" | "revenir" | "come")))
 }
 
 /// Longest entry that `text` starts with, up to a word boundary.
@@ -234,6 +251,7 @@ fn farewell(raw: &str) -> bool {
 /// The app commands in a complete utterance, in order, or `None` if it asks for anything else.
 pub fn parse(raw: &str) -> Option<Vec<AppCommand>> {
     if let Some(order) = crate::gears::parse(raw) { return Some(vec![Models(order)]); }
+    if HIDDEN.load(std::sync::atomic::Ordering::Relaxed) && called_back(raw) { return Some(vec![ShowNotch]); }
     if farewell(raw) { return Some(vec![StopListening]); }
     let scan = scan(raw);
     (scan.rest.is_empty() && !scan.dangling && !scan.commands.is_empty()).then_some(scan.commands)
@@ -300,6 +318,14 @@ mod tests {
             ("Tu peux couper ton micro ?", vec![StopListening]),
             ("Cache le notch", vec![HideNotch]),
             ("Affiche l'encoche", vec![ShowNotch]),
+            ("Cache-toi", vec![HideNotch]),
+            ("Sky, enlève-toi", vec![HideNotch]),
+            ("Disparais s'il te plaît", vec![HideNotch]),
+            ("Montre-toi", vec![ShowNotch]),
+            ("Mets-toi en bas à droite", vec![PlaceNotch(crate::place::Corner::BottomRight)]),
+            ("Tu peux te mettre en haut à gauche ?", vec![PlaceNotch(crate::place::Corner::TopLeft)]),
+            ("Remets-toi à ta place", vec![PlaceNotch(crate::place::Corner::Top)]),
+            ("Move yourself to the bottom left please", vec![PlaceNotch(crate::place::Corner::BottomLeft)]),
             ("Ouvre tes paramètres", vec![OpenWindow]),
         ] {
             assert_eq!(parse(text), Some(want), "{text}");
@@ -323,6 +349,10 @@ mod tests {
             "How do I hide the notch",
             "Mute my mic",
             "Mute the video",
+            "Reviens",
+            "Cache la fenêtre",
+            "Mets la fenêtre en bas à droite",
+            "Enlève-toi une épine du pied",
             "Hide the note",
             "Stop listening and hide the notes",
             "Hide the taskbar",

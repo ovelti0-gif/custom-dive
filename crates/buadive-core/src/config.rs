@@ -718,6 +718,9 @@ pub struct AppConfig {
     pub dom_event_steering: bool,
     pub dom_debounce_ms: u64,
     pub human_override_enabled: bool,
+    /// Reprendre la souris à la main arrête l'action en cours, comme « stop ».
+    #[serde(default = "default_true")]
+    pub pause_on_mouse: bool,
     /// Execute validated streamed actions incrementally as tokens arrive (can be toggled off per-user)
     #[serde(default = "default_true")]
     pub streaming_execution: bool,
@@ -745,6 +748,9 @@ pub struct AppConfig {
     /// Keep the notch off screen. Shortcuts, the tray icon and Esc keep working.
     #[serde(default)]
     pub hide_notch: bool,
+    /// La place choisie pour l'encoche, écran par écran. Absente : en haut au milieu.
+    #[serde(default)]
+    pub notch_spots: crate::place::Spots,
     /// Resolve pointing questions against the window under the physical cursor.
     #[serde(default = "default_true")]
     pub pointer_context: bool,
@@ -772,6 +778,9 @@ pub struct AppConfig {
     /// Show a native un-bypassable Windows Confirm dialog before consequential actions
     #[serde(default = "default_true")]
     pub confirm_dialog_enabled: bool,
+    /// Ce qu'il fait sans demander. Absent d'un ancien profil : déduit de `confirm_dialog_enabled`.
+    #[serde(default)]
+    pub autonomy: Option<crate::trust::Level>,
     /// Opt-in Dive 4 Phase D4.6 experiments (all default OFF)
     #[serde(default)]
     pub dive4_experiments: Dive4ExperimentsConfig,
@@ -820,6 +829,7 @@ impl Default for AppConfig {
             dom_event_steering: true,
             dom_debounce_ms: 85,
             human_override_enabled: false,
+            pause_on_mouse: true,
             streaming_execution: true,
             pointer_independent_mode: default_pointer_protection(),
             controller_observation_mode: false,
@@ -829,6 +839,7 @@ impl Default for AppConfig {
             floating_notch: false,
             bottom_notch: false,
             hide_notch: false,
+            notch_spots: Default::default(),
             pointer_context: true,
             answers_on_screen: cfg!(windows),
             mute_while_working: false,
@@ -838,6 +849,7 @@ impl Default for AppConfig {
             set_of_mark_enabled: true,
             stuck_escalation_model: String::new(),
             confirm_dialog_enabled: true,
+            autonomy: None,
             dive4_experiments: Dive4ExperimentsConfig::default(),
             hotkeys: HotkeyConfig::default(),
             voice: VoiceConfig::default(),
@@ -902,8 +914,10 @@ impl AppConfig {
         }
     }
 
+    pub fn autonomy(&self) -> crate::trust::Level { self.autonomy.unwrap_or(if self.confirm_dialog_enabled { crate::trust::Level::Smart } else { crate::trust::Level::Full }) }
+    pub fn set_autonomy(&mut self, level: crate::trust::Level) { self.autonomy = Some(level); self.confirm_dialog_enabled = level != crate::trust::Level::Full; }
     pub fn is_app_excluded(&self, process_name: &str, window_title: &str) -> bool {
-        is_excluded_app(&self.excluded_apps, process_name, window_title)
+        is_excluded_app(&self.excluded_apps, process_name, window_title) || crate::zones::window(process_name, window_title).is_err()
     }
 
     pub fn account(&self, kind: &ProviderKind) -> Option<&ProviderAccount> {
@@ -977,6 +991,11 @@ impl AppConfig {
     }
 
     pub fn load() -> Self {
+        let cfg = Self::read();
+        *EXCLUDED.write() = cfg.excluded_apps.clone();
+        cfg
+    }
+    fn read() -> Self {
         let path = Self::config_path();
         if let Ok(raw) = std::fs::read_to_string(&path) {
             if let Ok(mut cfg) = credentials::decode(&raw, &credentials::SystemStore) {
@@ -1093,6 +1112,7 @@ impl AppConfig {
     }
 
     pub fn save(&self) -> Result<()> {
+        *EXCLUDED.write() = self.excluded_apps.clone();
         credentials::save(self, &Self::config_path(), &credentials::SystemStore)
     }
 
@@ -1412,6 +1432,13 @@ pub fn default_excluded_apps() -> Vec<String> {
 }
 
 /// Checks whether a window's process name or title matches any configured privacy exclusion entry.
+/// La liste du dernier réglage lu ou enregistré : les captures et les lectures la consultent sans avoir la configuration.
+static EXCLUDED: parking_lot::RwLock<Vec<String>> = parking_lot::RwLock::new(Vec::new());
+pub(crate) fn excluded_now(process_name: &str, window_title: &str) -> bool {
+    let all = EXCLUDED.read();
+    !all.is_empty() && is_excluded_app(&all, process_name.rsplit(['\\', '/']).next().unwrap_or(process_name), window_title)
+}
+
 pub fn is_excluded_app(excluded: &[String], process_name: &str, window_title: &str) -> bool {
     let proc_low = process_name
         .trim()

@@ -16,6 +16,14 @@ tracing.workspace = true
 uuid.workspace = true
 tempfile = "3"
 
+[features]
+# Essais seulement : les gestes sont notés au lieu d'être faits.
+rehearsal = []
+
+[[test]]
+name = "halt"
+required-features = ["rehearsal"]
+
 [target.'cfg(windows)'.dependencies.keyring]
 version = "3.6.3"
 default-features = false

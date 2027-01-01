@@ -3,33 +3,39 @@
 //! and apply contextual shaping + visual BiDi ordering for `fontdue`'s glyph-by-glyph rasterizer.
 use fontdue::{Font, FontSettings};
 use std::borrow::Cow;
+use std::path::Path;
 use std::sync::OnceLock;
 use tiny_skia::Pixmap;
 
+mod spare;
+pub use spare::{named, Face, Named, Spare};
+
 pub const TRACKING: f32 = -0.06;
 
+fn inter_file(semibold: bool) -> &'static [u8] {
+    if semibold { include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf") } else { include_bytes!("../../../assets/fonts/Inter-Regular.ttf") }
+}
+
 pub fn inter(semibold: bool) -> Option<&'static Font> {
-    static REGULAR: OnceLock<Option<Font>> = OnceLock::new();
-    static SEMIBOLD: OnceLock<Option<Font>> = OnceLock::new();
-    let (slot, bytes): (_, &[u8]) = if semibold {
-        (
-            &SEMIBOLD,
-            include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf"),
-        )
-    } else {
-        (
-            &REGULAR,
-            include_bytes!("../../../assets/fonts/Inter-Regular.ttf"),
-        )
-    };
-    slot.get_or_init(|| Font::from_bytes(bytes, FontSettings::default()).ok())
-        .as_ref()
+    static FACES: [OnceLock<Option<Font>>; 2] = [const { OnceLock::new() }; 2];
+    FACES[semibold as usize].get_or_init(|| {
+        let bytes = inter_file(semibold);
+        // Les variantes (ligatures, petites capitales) ne sont jamais dessinées : inutile de les garder.
+        let open = |b: &[u8]| Font::from_bytes(b, FontSettings { load_substitutions: false, ..FontSettings::default() }).ok();
+        spare::everyday_only(bytes).and_then(|b| open(&b)).or_else(|| open(bytes))
+    }).as_ref()
+}
+
+/// Les signes d'Inter hors des lettres courantes (cyrillique, grec, vietnamien…), dessinés à la demande.
+fn inter_rest(semibold: bool) -> Option<&'static Spare> {
+    static FACES: [OnceLock<Option<Spare>>; 2] = [const { OnceLock::new() }; 2];
+    FACES[semibold as usize].get_or_init(|| Spare::of(inter_file(semibold), 0)).as_ref()
 }
 
 /// System fallback font for Korean / CJK scripts missing from Inter.
-fn cjk_fallback(semibold: bool) -> Option<&'static Font> {
-    static REGULAR: OnceLock<Option<Font>> = OnceLock::new();
-    static SEMIBOLD: OnceLock<Option<Font>> = OnceLock::new();
+fn cjk_fallback(semibold: bool) -> Option<&'static Spare> {
+    static REGULAR: OnceLock<Option<Spare>> = OnceLock::new();
+    static SEMIBOLD: OnceLock<Option<Spare>> = OnceLock::new();
     let slot = if semibold { &SEMIBOLD } else { &REGULAR };
     slot.get_or_init(|| {
         #[cfg(target_os = "macos")]
@@ -62,29 +68,14 @@ fn cjk_fallback(semibold: bool) -> Option<&'static Font> {
             ("/usr/share/fonts/truetype/noto/NotoSansKR-Regular.otf", 0),
         ];
 
-        for &(path, collection_index) in candidates {
-            let Ok(bytes) = std::fs::read(path) else {
-                continue;
-            };
-            let settings = FontSettings {
-                collection_index,
-                ..FontSettings::default()
-            };
-            let Ok(font) = Font::from_bytes(bytes, settings) else {
-                continue;
-            };
-            if font.lookup_glyph_index('한') != 0 && font.lookup_glyph_index('글') != 0 {
-                return Some(font);
-            }
-        }
-        None
+        candidates.iter().find_map(|&(path, index)| Spare::open(Path::new(path), index, &['한', '글']))
     })
     .as_ref()
 }
 
 /// System fallback font that maps Arabic Presentation Forms-B (`U+FE70..U+FEFF`).
-fn arabic_fallback() -> Option<&'static Font> {
-    static FALLBACK: OnceLock<Option<Font>> = OnceLock::new();
+fn arabic_fallback() -> Option<&'static Spare> {
+    static FALLBACK: OnceLock<Option<Spare>> = OnceLock::new();
     FALLBACK
         .get_or_init(|| {
             #[cfg(target_os = "macos")]
@@ -106,20 +97,7 @@ fn arabic_fallback() -> Option<&'static Font> {
                 "/usr/share/fonts/TTF/DejaVuSans.ttf",
             ];
 
-            for path in candidates {
-                let Ok(bytes) = std::fs::read(path) else {
-                    continue;
-                };
-                let Ok(font) = Font::from_bytes(bytes, FontSettings::default()) else {
-                    continue;
-                };
-                if font.lookup_glyph_index('\u{FE8E}') != 0
-                    && font.lookup_glyph_index('\u{FEFC}') != 0
-                {
-                    return Some(font);
-                }
-            }
-            None
+            candidates.iter().find_map(|path| Spare::open(Path::new(path), 0, &['\u{FE8E}', '\u{FEFC}']))
         })
         .as_ref()
 }
@@ -322,35 +300,19 @@ pub fn shape_visual(text: &str) -> Cow<'_, str> {
     Cow::Owned(visual)
 }
 
-pub(crate) fn face_for<'a>(primary: &'a Font, ch: char) -> (&'a Font, bool) {
+pub(crate) fn face_for<'a>(primary: &'a Font, ch: char) -> (Face<'a>, bool) {
     if primary.lookup_glyph_index(ch) != 0 {
-        return (primary, false);
+        return (Face::Own(primary), false);
     }
     let semibold = inter(true).is_some_and(|b| std::ptr::eq(primary, b));
-    if is_rtl_char(ch) {
-        if let Some(fb) = arabic_fallback() {
-            if fb.lookup_glyph_index(ch) != 0 {
-                return (fb, true);
-            }
-        }
-        if let Some(fb) = cjk_fallback(semibold) {
-            if fb.lookup_glyph_index(ch) != 0 {
-                return (fb, true);
-            }
-        }
+    let has = |s: Option<&'static Spare>| s.filter(|s| s.has(ch));
+    if let Some(rest) = has(inter_rest(semibold)) { return (Face::Spare(rest), false); }
+    let found = if is_rtl_char(ch) {
+        has(arabic_fallback()).or_else(|| has(cjk_fallback(semibold)))
     } else {
-        if let Some(fb) = cjk_fallback(semibold) {
-            if fb.lookup_glyph_index(ch) != 0 {
-                return (fb, true);
-            }
-        }
-        if let Some(fb) = arabic_fallback() {
-            if fb.lookup_glyph_index(ch) != 0 {
-                return (fb, true);
-            }
-        }
-    }
-    (primary, false)
+        has(cjk_fallback(semibold)).or_else(|| has(arabic_fallback()))
+    };
+    found.map_or((Face::Own(primary), false), |s| (Face::Spare(s), true))
 }
 
 pub fn advance(width: f32, size: f32) -> f32 {
@@ -359,7 +321,7 @@ pub fn advance(width: f32, size: f32) -> f32 {
 
 pub fn char_advance(primary: &Font, ch: char, px: f32) -> f32 {
     let (face, fallback) = face_for(primary, ch);
-    let w = face.metrics(ch, px).advance_width;
+    let w = face.advance(ch, px);
     if fallback || is_rtl_char(ch) {
         w.max(0.)
     } else {
@@ -470,7 +432,7 @@ mod tests {
         assert!(mixed.chars().any(is_arabic_presentation));
         // On macOS/Windows system fallback font resolves Arabic glyphs instead of .notdef
         if let Some(fb) = arabic_fallback() {
-            assert_ne!(fb.lookup_glyph_index('\u{FEFB}'), 0);
+            assert!(fb.has('\u{FEFB}'));
         }
     }
 
@@ -481,8 +443,7 @@ mod tests {
             let primary = inter(bold).unwrap();
             let (face, used_fb) = face_for(primary, '한');
             assert!(used_fb, "Korean should resolve via system CJK fallback font");
-            assert_ne!(face.lookup_glyph_index('한'), 0);
-            let (metrics, bitmap) = face.rasterize('한', 24.0);
+                        let (metrics, bitmap) = face.rasterize('한', 24.0);
             assert!(metrics.width > 0 && metrics.height > 0);
             assert!(bitmap.iter().any(|&b| b > 128));
         }

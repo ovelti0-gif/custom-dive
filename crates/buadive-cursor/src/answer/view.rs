@@ -1,21 +1,17 @@
 //! Une réponse telle qu'elle est dessinée, sans fenêtre : trois allures, les mots qui arrivent, le défilement.
-use super::flow::{lay, Back, Flow, Setting, Shape};
+use super::flow::{lay, Back as Mark, Flow, Setting, Shape};
 use super::ink::{slab, Clip, Ink, Rgb};
-use super::paint::{glass, halo, strips};
+use super::paint::{halo, plate, rgb, strips};
 use super::text::parse;
-use buadive_core::config::AnswerStyle;
+use buadive_core::style::{Arrive, Back as Ground, Bubble};
 use std::time::{Duration, Instant};
 use tiny_skia::{Color, LineCap, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
-/// Un mot se pose en ce temps.
-const RISE: Duration = Duration::from_millis(130);
 /// Tous les mots déjà connus sont partis avant ce délai : une longue réponse n'attend pas plus qu'une courte.
 const CASCADE: Duration = Duration::from_millis(190);
 const STEP: Duration = Duration::from_millis(14);
-/// Le bleu du logo, clair sur fond noir, franc sur fond blanc.
-const BLUE: Rgb = (0x9C, 0xCB, 0xFF);
+/// Le bleu du logo, franc sur fond blanc.
 const DEEP_BLUE: Rgb = (0x12, 0x4F, 0xE6);
-const YELLOW: Rgb = (0xFF, 0xD8, 0x4A);
 
 /// Le fond derrière le texte : sa clarté, et s'il est chargé.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -36,18 +32,17 @@ impl Tone {
 }
 
 struct Look { px: f32, line: f32, heavy: bool, room: f32, pad: (f32, f32), edge: f32 }
-fn look(style: AnswerStyle, k: f32, brief: bool) -> Look {
+fn look(b: &Bubble, k: f32, brief: bool) -> Look {
     let grow = if brief { 1.22 } else { 1. };
-    let (px, line, heavy, pad, edge) = match style {
-        AnswerStyle::Clear => (22.5, 1.42, true, (2., 2.), 30.),
-        AnswerStyle::Glass => (19.5, 1.5, false, (24., 17.), 30.),
-        AnswerStyle::Subtitle => (20., 1.62, true, (12., 3.), 16.),
-    };
-    Look { px: (px * grow * k).round(), line, heavy, room: (580. * k).round(), pad: (pad.0 * k, pad.1 * k), edge: (edge * k).ceil() }
+    // La marge laisse la place de l'ombre.
+    let edge = match b.back { Ground::Halo => 30., Ground::Plate => b.shadow_size + b.shadow_drop.abs() + 2., Ground::Strips => b.shadow_size + b.shadow_drop.abs() + 4. };
+    Look { px: (b.size * grow * k).round(), line: b.line, heavy: b.bold, room: (b.width * k).round(), pad: (b.padding[0] * k, b.padding[1] * k), edge: (edge * k).ceil() }
 }
 
 pub struct View {
-    style: AnswerStyle,
+    style: Bubble,
+    /// Un mot se pose en ce temps.
+    rise: Duration,
     look: Look,
     k: f32,
     tone: Tone,
@@ -73,13 +68,14 @@ pub(super) fn ease(t: f32) -> f32 { let t = 1. - t.clamp(0., 1.); 1. - t * t * t
 impl View {
     /// `k` : échelle de l'écran. `screen` : sa taille. `moves` : les animations de Windows sont permises.
     #[allow(clippy::too_many_arguments)]
-    pub fn new(style: AnswerStyle, k: f32, screen: (i32, i32), tone: Tone, raw: &str, whole: bool, moves: bool, now: Instant) -> Option<Self> {
+    pub fn new(style: &Bubble, k: f32, screen: (i32, i32), tone: Tone, raw: &str, whole: bool, moves: bool, now: Instant) -> Option<Self> {
         // Quelques mots arrivés d'un coup s'écrivent plus grand. Une réponse qui arrive encore garde la taille courante.
         let brief = whole && raw.split_whitespace().count() <= 6 && !raw.trim().contains('\n');
         let mut look = look(style, k, brief);
         look.room = look.room.min(screen.0 as f32 * 0.8);
         let tall = (screen.1 as f32 * 0.6).max(look.px * 4.);
-        let mut v = Self { style, look, k, tone, raw: String::new(), whole: false, links: Vec::new(), flow: Flow::default(), ink: Ink::default(), plate: None, born: Vec::new(), tall, scroll: 0., hovered: false, on_cross: false, moves };
+        let moves = moves && style.arrive != Arrive::None && style.arrive_ms > 0;
+        let mut v = Self { style: style.clone(), rise: Duration::from_millis(style.arrive_ms.max(1).into()), look, k, tone, raw: String::new(), whole: false, links: Vec::new(), flow: Flow::default(), ink: Ink::new(&style.font), plate: None, born: Vec::new(), tall, scroll: 0., hovered: false, on_cross: false, moves };
         v.write(raw, whole, now);
         (!v.flow.words.is_empty()).then_some(v)
     }
@@ -108,15 +104,15 @@ impl View {
         let fresh = flow.words.len() - self.born.len();
         let step = STEP.min(CASCADE / fresh.max(1) as u32);
         let mut at = self.born.last().map_or(now, |t| (*t + step).max(now)).min(now + CASCADE);
-        for _ in 0..fresh { self.born.push(if self.moves { at } else { now - RISE }); at += step; }
+        for _ in 0..fresh { self.born.push(if self.moves { at } else { now - self.rise }); at += step; }
         self.flow = flow;
         self.scroll = self.scroll.min(self.hidden());
     }
 
-    pub fn set_tone(&mut self, tone: Tone) -> bool { let changed = tone != self.tone && self.style == AnswerStyle::Clear; self.tone = tone; changed }
+    pub fn set_tone(&mut self, tone: Tone) -> bool { let changed = tone != self.tone && self.style.back == Ground::Halo; self.tone = tone; changed }
     pub fn tone(&self) -> Tone { self.tone }
     /// Des mots se posent encore.
-    pub fn lively(&self, now: Instant) -> bool { self.born.last().is_some_and(|t| now < *t + RISE) }
+    pub fn lively(&self, now: Instant) -> bool { self.born.last().is_some_and(|t| now < *t + self.rise) }
 
     fn shown_height(&self) -> f32 { self.flow.height.min(self.tall) }
     fn hidden(&self) -> f32 { (self.flow.height - self.tall).max(0.) }
@@ -129,14 +125,14 @@ impl View {
     /// Taille de l'image, marge de l'ombre comprise.
     pub fn size(&self) -> (i32, i32) {
         let (e, p) = (self.look.edge, self.look.pad);
-        let least = if self.style == AnswerStyle::Glass { 64. * self.k } else { 0. };
+        let least = if self.style.back == Ground::Plate { 64. * self.k } else { 0. };
         ((self.flow.width.max(least) + (p.0 + e) * 2.).ceil() as i32, (self.shown_height() + (p.1 + e) * 2.).ceil() as i32)
     }
     /// La marge autour de ce qui se voit.
     pub fn margin(&self) -> i32 { self.look.edge as i32 }
     fn cross(&self) -> (f32, f32) {
         let (w, e, k) = (self.size().0 as f32, self.look.edge, self.k);
-        if self.style == AnswerStyle::Subtitle { (w - e, e) } else { (w - e - k, e + k) }
+        if self.style.back == Ground::Strips { (w - e, e) } else { (w - e - k, e + k) }
     }
     pub fn over_cross(&self, x: i32, y: i32) -> bool { let c = self.cross(); (x as f32 - c.0).hypot(y as f32 - c.1) <= 15. * self.k }
     /// La souris est sur la réponse, pas sur son ombre.
@@ -158,36 +154,33 @@ impl View {
         let k = self.k;
         let (ox, oy) = self.origin();
         let e = self.look.edge;
-        let come: Vec<f32> = self.born.iter().map(|t| ease(now.saturating_duration_since(*t).as_secs_f32() / RISE.as_secs_f32())).collect();
+        let typed = self.style.arrive == Arrive::Type;
+        let come: Vec<f32> = self.born.iter().map(|t| ease(now.saturating_duration_since(*t).as_secs_f32() / self.rise.as_secs_f32())).map(|a| if typed && a > 0. { 1. } else { a }).collect();
         let long = self.hidden() > 0.;
         let fade = self.look.px * 1.6;
         let clip = Clip {
             top: if long { (e + self.look.pad.1) as i32 } else { 0 }, bottom: if long { (e + self.look.pad.1 + self.shown_height()) as i32 } else { h },
             fade_top: if self.scroll > 0.5 { fade } else { 0. }, fade_bottom: if self.scroll < self.hidden() - 0.5 { fade } else { 0. },
         };
-        let light = self.style == AnswerStyle::Clear && self.tone.light;
-        let (body, strong, blue): (Rgb, Rgb, Rgb) = match (self.style, light) {
-            (AnswerStyle::Clear, true) => ((18, 18, 21), DEEP_BLUE, DEEP_BLUE),
-            (AnswerStyle::Clear, false) => ((255, 255, 255), BLUE, BLUE),
-            (AnswerStyle::Glass, _) => ((224, 224, 229), (255, 255, 255), BLUE),
-            (AnswerStyle::Subtitle, _) => ((246, 246, 248), BLUE, BLUE),
-        };
-        match self.style {
-            AnswerStyle::Glass => {
+        let light = self.style.back == Ground::Halo && self.tone.light;
+        // Sans fond, une page claire demande des lettres sombres, quel que soit le style.
+        let (body, strong, blue): (Rgb, Rgb, Rgb) = if light { ((18, 18, 21), DEEP_BLUE, DEEP_BLUE) } else { (rgb(self.style.text), rgb(self.style.strong), rgb(self.style.accent)) };
+        match self.style.back {
+            Ground::Plate => {
                 if self.plate.as_ref().is_none_or(|p| (p.width(), p.height()) != (w as u32, h as u32)) {
                     let mut p = Pixmap::new(w as u32, h as u32)?;
-                    glass(&mut p, (e, e, w as f32 - e * 2., h as f32 - e * 2.), k);
+                    plate(&mut p, (e, e, w as f32 - e * 2., h as f32 - e * 2.), k, &self.style);
                     self.plate = Some(p);
                 }
                 pix.data_mut().copy_from_slice(self.plate.as_ref()?.data());
             }
-            AnswerStyle::Subtitle => {
+            Ground::Strips => {
                 let (px, py) = self.look.pad;
                 // La bande s'ouvre avec le mot qui arrive.
                 let lines = self.flow.words.iter().zip(&come).filter(|(_, a)| **a > 0.).map(|(p, a)| (oy + p.y - p.px * 1.14 - py, oy + p.y + p.px * 0.44 + py, ox + p.x + p.w * ease(a * 1.6) + px));
-                strips(&mut pix, ox - px, lines, self.look.px * 0.5, k, clip);
+                strips(&mut pix, ox - px, lines, self.look.px * 0.5, k, &self.style, clip);
             }
-            AnswerStyle::Clear => {}
+            Ground::Halo => {}
         }
         for d in &self.flow.decor {
             let a = come.get(d.with).copied().unwrap_or(1.);
@@ -203,18 +196,20 @@ impl View {
         for (p, a) in self.flow.words.iter().zip(&come) {
             let a = *a;
             if a <= 0. { continue; }
-            let (x, y) = (ox + p.x, oy + p.y + (1. - a) * 6. * k);
+            let far = (1. - a) * k;
+            let (dx, dy) = match self.style.arrive { Arrive::Rise => (0., 6. * far), Arrive::Drop => (0., -8. * far), Arrive::Slide => (-14. * far, 0.), _ => (0., 0.) };
+            let (x, y) = (ox + p.x + dx, oy + p.y + dy);
             if y - p.px > clip.bottom as f32 || y + p.px < clip.top as f32 { continue; }
             let to = ox + p.back_to;
-            let marked = p.back == Some(Back::Marker);
+            let marked = p.back == Some(Mark::Marker);
             match p.back {
-                Some(Back::Marker) => {
+                Some(Mark::Marker) => {
                     let air = p.px * 0.16;
                     let (l, r) = (if p.first { x - air } else { x - 1. }, to + if p.last { air } else { 1. });
-                    slab(&mut pix, (l, y - p.px * 0.98, r - l, p.px * 1.3), if p.first || p.last { 5. * k } else { 0. }, YELLOW, a, clip);
+                    slab(&mut pix, (l, y - p.px * 0.98, r - l, p.px * 1.3), if p.first || p.last { 5. * k } else { 0. }, rgb(self.style.marker), a, clip);
                 }
-                Some(Back::Code) => { let air = p.px * 0.2; slab(&mut pix, (x - air, y - p.px * 0.98, to - x + air * 2., p.px * 1.34), 5. * k, body, a * 0.13, clip); }
-                Some(Back::Link) => slab(&mut pix, (x, y + p.px * 0.2, to - x, (1.2 * k).max(1.)), 0., blue, a * 0.55, clip),
+                Some(Mark::Code) => { let air = p.px * 0.2; slab(&mut pix, (x - air, y - p.px * 0.98, to - x + air * 2., p.px * 1.34), 5. * k, body, a * 0.13, clip); }
+                Some(Mark::Link) => slab(&mut pix, (x, y + p.px * 0.2, to - x, (1.2 * k).max(1.)), 0., blue, a * 0.55, clip),
                 None => {}
             }
             // Le numéro d'une liste prend le bleu, comme les points.
@@ -222,7 +217,7 @@ impl View {
             let rgb = if marked { (24, 20, 4) } else if number || p.link.is_some() { blue } else if p.key { strong } else { body };
             self.ink.draw(&mut pix, &p.text, p.px, p.bold || marked, x, y, rgb, if p.muted && !number { a * 0.75 } else { a }, clip);
         }
-        if self.style == AnswerStyle::Clear { 
+        if self.style.back == Ground::Halo { 
             let air = 5. * k;
             let lines: Vec<_> = self.flow.words.iter().zip(&come).filter(|(_, a)| **a > 0.).map(|(p, a)| (ox + p.x - air, oy + p.y - p.px * 0.92, ox + p.back_to.max(p.x + p.w) + air, oy + p.y + p.px * 0.34, *a)).collect();
             pix = halo(&pix, k, light, self.tone.busy, &lines)?;
@@ -255,10 +250,11 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const STYLES: [AnswerStyle; 3] = [AnswerStyle::Clear, AnswerStyle::Glass, AnswerStyle::Subtitle];
+    use buadive_core::config::AnswerStyle::{self, *};
+    const STYLES: [AnswerStyle; 3] = [Clear, Glass, Subtitle];
     const LONG: &str = "Le **ciel** est bleu parce que l'air disperse mieux les petites longueurs d'onde.\n- un point\n- un autre, avec [un lien](https://example.com/page)\n";
 
-    fn view(style: AnswerStyle, text: &str, whole: bool, now: Instant) -> View { View::new(style, 1., (1920, 1080), Tone::DARK, text, whole, true, now).unwrap() }
+    fn view(style: AnswerStyle, text: &str, whole: bool, now: Instant) -> View { View::new(&Bubble::of(style), 1., (1920, 1080), Tone::DARK, text, whole, true, now).unwrap() }
 
     #[test]
     fn the_first_words_show_at_once_and_the_last_ones_very_soon() {
@@ -271,7 +267,7 @@ mod tests {
             assert!(v.lively(now + Duration::from_millis(100)) && !v.lively(now + Duration::from_millis(330)), "{style:?}");
             assert!(v.size().1 < 1080, "une longue réponse reste dans l'écran et défile");
             assert!(v.scroll(-2.) && v.scroll(50.) && !v.scroll(1.));
-            assert!(View::new(style, 1., (1920, 1080), Tone::DARK, "  ", true, true, now).is_none());
+            assert!(View::new(&Bubble::of(style), 1., (1920, 1080), Tone::DARK, "  ", true, true, now).is_none());
         }
     }
 
@@ -301,7 +297,7 @@ mod tests {
             for back in [[255u8; 3], [250, 246, 238], [30, 30, 32], [18, 28, 60], [120, 120, 120], [205, 190, 60]] {
                 let bgra: Vec<u8> = back.iter().rev().copied().chain([255]).cycle().take(4 * 700).collect();
                 let now = Instant::now();
-                let mut v = View::new(style, 1., (1920, 1080), Tone::read(&bgra, None), "HHHHHHHH HHHHHHHH", true, false, now).unwrap();
+                let mut v = View::new(&Bubble::of(style), 1., (1920, 1080), Tone::read(&bgra, None), "HHHHHHHH HHHHHHHH", true, false, now).unwrap();
                 let p = v.image(now).unwrap();
                 let over = |i: usize| { let s = &p.data()[i * 4..i * 4 + 4]; let r = 1. - s[3] as f32 / 255.; lum([s[0] as f32 + back[0] as f32 * r, s[1] as f32 + back[1] as f32 * r, s[2] as f32 + back[2] as f32 * r]) };
                 // La lettre et ce qui la touche, sur la ligne du milieu.

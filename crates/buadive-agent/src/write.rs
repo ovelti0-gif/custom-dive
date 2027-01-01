@@ -30,7 +30,7 @@ impl Written {
 
 /// Lit le champ actif : champ Windows classique d'abord (rapide), sinon par l'accessibilité.
 async fn read(uia: &UiaEngine, window: isize) -> Result<Option<String>> {
-    let classic = tokio::task::spawn_blocking(move || typing::read_classic(window)).await.ok().flatten();
+    let classic = buadive_core::halt::blocking(move || typing::read_classic(window)).await.ok().flatten();
     if classic.is_some() { return Ok(classic); }
     let field = uia.read_field(None).await.unwrap_or_default();
     ensure!(!field.secret, "Blocked: this is a protected password field; enter credentials manually");
@@ -39,7 +39,7 @@ async fn read(uia: &UiaEngine, window: isize) -> Result<Option<String>> {
 
 async fn put(window: isize, text: &str, process: &str, hub: Option<SteeringHub>) -> Result<Way> {
     let (text, process) = (text.to_string(), process.to_string());
-    tokio::task::spawn_blocking(move || typing::write_text(window, &text, &process, &|| hub.as_ref().is_some_and(|h| h.is_cancelled()))).await?
+    buadive_core::halt::blocking(move || typing::write_text(window, &text, &process, &|| hub.as_ref().is_some_and(|h| h.is_cancelled()))).await?
 }
 
 /// Attend que le champ montre le texte. Un champ qui change encore a droit à un peu plus de temps.
@@ -70,7 +70,7 @@ pub async fn write(uia: &UiaEngine, window: isize, process: &str, text: &str, hu
     if sure != Sure::No || typing::check(&before, &after, text) != Check::Garbled { return Ok(Written { sure, way, repaired: false }); }
     let fixed = if way == Way::Direct || typing::classic_field(window) {
         let (b, a, t) = (before.clone(), after.clone(), text.to_string());
-        tokio::task::spawn_blocking(move || typing::repair_classic(window, &b, &a, &t)).await.unwrap_or(false)
+        buadive_core::halt::blocking(move || typing::repair_classic(window, &b, &a, &t)).await.unwrap_or(false)
     } else {
         undo_to(uia, window, &before).await && put(window, text, process, hub).await.is_ok()
     };
@@ -83,12 +83,12 @@ pub async fn write(uia: &UiaEngine, window: isize, process: &str, text: &str, hu
 async fn undo_to(uia: &UiaEngine, window: isize, before: &str) -> bool {
     let mut length = usize::MAX;
     for _ in 0..12 {
-        if buadive_cursor::send_hotkey("ctrl+z").is_err() { return false; }
+        if buadive_cursor::send_hotkey(&crate::local::key("z")).is_err() { return false; }
         tokio::time::sleep(Duration::from_millis(60)).await;
         let Ok(Some(now)) = read(uia, window).await else { return false };
         if now == before { return true; }
         if now.len() >= length || now.len() < before.len() {
-            if now.len() < before.len() { let _ = buadive_cursor::send_hotkey("ctrl+y"); }
+            if now.len() < before.len() { let _ = buadive_cursor::send_hotkey(crate::local::REDO); }
             return false;
         }
         length = now.len();

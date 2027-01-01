@@ -1,4 +1,5 @@
 //! Windows UI Automation backend. Lives on the engine's worker thread.
+use buadive_core::halt;
 use super::{
     join_lines,
     is_browser_process, is_document_or_download_node, is_self_window, is_worth_showing,
@@ -6,7 +7,10 @@ use super::{
     UiaActionResult,
 };
 use crate::chromium::wake_chromium_accessibility;
+#[path = "glance.rs"]
+mod glance;
 use crate::types::{
+    Glance,
     verify_live_target, BrowserTab, Rect, TargetVerification, UiAction, UiLayer, UiNode,
     UiSnapshot, WindowInfo,
 };
@@ -82,6 +86,14 @@ fn or_foreground(hwnd: isize) -> HWND {
 }
 
 impl Backend {
+    pub fn glance(&mut self, hwnd: isize, known: &[String]) -> Result<Glance> {
+        let h = as_hwnd(hwnd);
+        // Le navigateur ne construit son arbre que si on le lui demande une fois.
+        let info = window_info_from_hwnd(h, true);
+        if self.woken_hwnds.insert(hwnd) { wake_chromium_accessibility(h, &info.class_name, &info.process_name); }
+        glance::glance(&self.automation, h, info.title, known)
+    }
+
     pub fn new() -> Result<Self> {
         let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         if hr.is_err() {
@@ -786,6 +798,7 @@ fn exec_invoke(
     cache: &HashMap<String, (IUIAutomationElement, Rect)>,
     id: &str,
 ) -> Result<UiaActionResult> {
+    halt::check("accessibilité")?;
     let (elem, rect) = cache
         .get(id)
         .ok_or_else(|| anyhow!("element '{}' not in latest UIA snapshot", id))?;
@@ -798,11 +811,13 @@ fn exec_invoke(
                 unsafe impl Send for SendInvoke {}
                 let wrapped = SendInvoke(pat);
                 let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                let order = halt::order();
                 let _ = std::thread::Builder::new()
                     .name("buadive-uia-invoke".into())
                     .spawn(move || {
                         let w = wrapped;
-                        let _ = tx.send(w.0.Invoke());
+                        let _here = halt::Here::new(order);
+                        if halt::check("accessibilité").is_ok() { let _ = tx.send(w.0.Invoke()); }
                     });
                 match rx.recv_timeout(std::time::Duration::from_millis(450)) {
                     Ok(Ok(())) => {
@@ -819,10 +834,12 @@ fn exec_invoke(
                             center: Some(rect.center()),
                         });
                     }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err(halt::Stopped.into()),
                     _ => {}
                 }
             }
         }
+        halt::check("accessibilité")?;
         if let Ok(unk) = elem.GetCurrentPattern(UIA_SelectionItemPatternId) {
             if let Ok(pat) = unk.cast::<IUIAutomationSelectionItemPattern>() {
                 if pat.Select().is_ok() {
@@ -869,6 +886,7 @@ fn exec_set_value(
     id: &str,
     value: &str,
 ) -> Result<UiaActionResult> {
+    halt::check("accessibilité")?;
     let (elem, rect) = cache
         .get(id)
         .ok_or_else(|| anyhow!("element '{}' not in latest UIA snapshot", id))?;
@@ -877,6 +895,7 @@ fn exec_set_value(
         if let Ok(unk) = elem.GetCurrentPattern(UIA_ValuePatternId) {
             if let Ok(pat) = unk.cast::<IUIAutomationValuePattern>() {
                 let bstr = BSTR::from(value);
+                halt::check("accessibilité")?;
                 if pat.SetValue(&bstr).is_ok() {
                     return Ok(UiaActionResult {
                         used_pattern: true,
@@ -898,6 +917,7 @@ fn exec_toggle(
     cache: &HashMap<String, (IUIAutomationElement, Rect)>,
     id: &str,
 ) -> Result<UiaActionResult> {
+    halt::check("accessibilité")?;
     let (elem, rect) = cache
         .get(id)
         .ok_or_else(|| anyhow!("element '{}' not in latest UIA snapshot", id))?;
@@ -924,6 +944,7 @@ fn exec_select(
     cache: &HashMap<String, (IUIAutomationElement, Rect)>,
     id: &str,
 ) -> Result<UiaActionResult> {
+    halt::check("accessibilité")?;
     let (elem, rect) = cache
         .get(id)
         .ok_or_else(|| anyhow!("element '{}' not in latest UIA snapshot", id))?;
@@ -951,6 +972,7 @@ fn exec_expand(
     id: &str,
     expand: bool,
 ) -> Result<UiaActionResult> {
+    halt::check("accessibilité")?;
     let (elem, rect) = cache
         .get(id)
         .ok_or_else(|| anyhow!("element '{}' not in latest UIA snapshot", id))?;
@@ -981,6 +1003,7 @@ fn exec_focus(
     cache: &HashMap<String, (IUIAutomationElement, Rect)>,
     id: &str,
 ) -> Result<UiaActionResult> {
+    halt::check("accessibilité")?;
     let (elem, rect) = cache
         .get(id)
         .ok_or_else(|| anyhow!("element '{}' not in latest UIA snapshot", id))?;
@@ -999,6 +1022,7 @@ fn exec_scroll(
     id: &str,
     direction: &str,
 ) -> Result<UiaActionResult> {
+    halt::check("accessibilité")?;
     let (elem, rect) = cache
         .get(id)
         .ok_or_else(|| anyhow!("element '{}' not in latest UIA snapshot", id))?;
@@ -1330,6 +1354,7 @@ fn activate_browser_tab_for_hwnd(
     if tab.is_selected {
         return Ok(Some(tab));
     }
+    halt::check("onglet")?;
 
     unsafe {
         if let Ok(unk) = elem.GetCurrentPattern(UIA_SelectionItemPatternId) {

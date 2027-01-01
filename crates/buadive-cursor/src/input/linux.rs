@@ -7,6 +7,13 @@ use serde_json::json;
 use std::time::{Duration, Instant};
 use wayland::Event;
 
+/// L'envoi réel : Wayland s'il est là, sinon le bureau. En répétition, rien ne part.
+fn emit(event: Event, other: serde_json::Value) -> Result<()> {
+    #[cfg(feature = "rehearsal")]
+    if halt::rehearsal::on() { return Ok(()); }
+    if wayland::send(event)? { return Ok(()); }
+    DESKTOP.call(other)
+}
 fn pause(ms: u64) {
     std::thread::sleep(Duration::from_millis(ms))
 }
@@ -15,9 +22,13 @@ fn require_access() -> Result<()> {
     Ok(())
 }
 fn parse_keys(combo: &str) -> Result<Vec<u16>> {
+    #[cfg(feature = "rehearsal")]
+    if halt::rehearsal::on() { return Ok(split_combo(combo)?.iter().enumerate().map(|(i, _)| 30 + i as u16).collect()); }
     DESKTOP.call(json!(["keys", split_combo(combo)?]))
 }
 pub(super) fn cursor_pos() -> Option<(i32, i32)> {
+    #[cfg(feature = "rehearsal")]
+    if halt::rehearsal::on() { return None; }
     DESKTOP.call(json!(["position"])).ok().flatten()
 }
 pub(super) fn set_cursor_pos(x: i32, y: i32) {
@@ -25,27 +36,25 @@ pub(super) fn set_cursor_pos(x: i32, y: i32) {
 }
 fn move_to(x: i32, y: i32) -> Result<()> {
     require_access()?;
-    if wayland::send(Event::Absolute(x, y))? {
-        return Ok(());
-    }
-    DESKTOP.call(json!(["move", x, y]))
+    halt::act("souris", || emit(Event::Absolute(x, y), json!(["move", x, y])))
 }
+/// Lâcher est toujours permis, appuyer passe par l'arrêt.
 fn key_event(key: u16, down: bool) -> Result<()> {
-    if wayland::send(Event::Key(key, down))? {
-        return Ok(());
-    }
-    DESKTOP.call(json!(["key", key, down]))
+    if down { halt::act("touche", || { track_key_down(key); raw_key(key, true) }) } else { raw_key(key, false) }
+}
+fn raw_key(key: u16, down: bool) -> Result<()> {
+    emit(Event::Key(key, down), json!(["key", key, down]))
 }
 fn button_event(btn: MouseButton, down: bool) -> Result<()> {
+    if down { halt::act("bouton", || { track_button_down(btn); raw_button(btn, true) }) } else { raw_button(btn, false) }
+}
+fn raw_button(btn: MouseButton, down: bool) -> Result<()> {
     let code = match btn {
         MouseButton::Left => 1,
         MouseButton::Middle => 2,
         MouseButton::Right => 3,
     };
-    if wayland::send(Event::Button([0, 272, 274, 273][code], down))? {
-        return Ok(());
-    }
-    DESKTOP.call(json!(["button", code, down]))
+    emit(Event::Button([0, 272, 274, 273][code], down), json!(["button", code, down]))
 }
 pub(super) fn release(keys: &[u16], buttons: &[MouseButton]) {
     for &b in buttons.iter().rev() {
@@ -65,7 +74,6 @@ impl HeldKeys {
             if k == 1 {
                 hold_synthetic_escape(450);
             }
-            track_key_down(k);
             held.0.push(k);
             key_event(k, true)?;
             if matches!(k, 29 | 42 | 54 | 56 | 97 | 125 | 126) {
@@ -77,10 +85,8 @@ impl HeldKeys {
 }
 impl Drop for HeldKeys {
     fn drop(&mut self) {
-        release(&self.0, &[]);
-        for &k in &self.0 {
-            untrack_key(k);
-        }
+        let mine: Vec<u16> = self.0.iter().copied().filter(|k| still_down(*k)).collect();
+        release(&mine, &[]);
     }
 }
 struct Held {
@@ -94,7 +100,6 @@ impl Held {
             button,
             _keys: HeldKeys::press(keys)?,
         };
-        track_button_down(button);
         button_event(button, true)?;
         Ok(held)
     }
@@ -108,8 +113,7 @@ impl Held {
 }
 impl Drop for Held {
     fn drop(&mut self) {
-        release(&[], &[self.button]);
-        untrack_button(self.button)
+        if button_still_down(self.button) { release(&[], &[self.button]); }
     }
 }
 
@@ -133,6 +137,7 @@ fn focus_if_given(window: isize) -> Result<()> {
     Ok(())
 }
 pub fn mouse_click(window: isize, x: i32, y: i32, right: bool, double: bool) -> Result<()> {
+    let _go = begin()?;
     check_target(window, x, y)?;
     focus_if_given(window)?;
     let _restore = RestorePointer::new();
@@ -153,6 +158,7 @@ pub fn mouse_click(window: isize, x: i32, y: i32, right: bool, double: bool) -> 
     Ok(())
 }
 pub fn mouse_scroll(window: isize, (x, y): (i32, i32), direction: &str, ticks: i32) -> Result<()> {
+    let _go = begin()?;
     let (axis, sign) = match direction {
         "up" => (0, -1),
         "down" => (0, 1),
@@ -166,9 +172,7 @@ pub fn mouse_scroll(window: isize, (x, y): (i32, i32), direction: &str, ticks: i
     move_to(x, y)?;
     let count = ticks.clamp(1, 12);
     for i in 0..count {
-        if !wayland::send(Event::Scroll(axis, sign))? {
-            DESKTOP.call::<()>(json!(["scroll", axis, sign]))?;
-        }
+        halt::act("molette", || emit(Event::Scroll(axis, sign), json!(["scroll", axis, sign])))?;
         if i + 1 < count {
             pause(8);
         }
@@ -176,17 +180,20 @@ pub fn mouse_scroll(window: isize, (x, y): (i32, i32), direction: &str, ticks: i
     Ok(())
 }
 pub fn send_hotkey(combo: &str) -> Result<()> {
+    let _go = begin()?;
     require_access()?;
     let _keys = HeldKeys::press(parse_keys(combo)?)?;
     pause(14);
     Ok(())
 }
 pub fn type_unicode_text(text: &str) -> Result<()> {
+    let _go = begin()?;
     require_access()?;
     crate::clipboard_write_text(text)?;
     send_hotkey("ctrl+v")
 }
 pub fn manage_window_hwnd(hwnd: isize, action: WindowAction) -> Result<()> {
+    let _go = begin()?;
     require_access()?;
     ensure!(hwnd != 0, "Invalid window handle");
     if let Some(keys) = buadive_uia::manage_window(hwnd, &format!("{action:?}"))? {
@@ -213,6 +220,7 @@ impl<F: Fn() -> bool> Watch<F> {
     }
 
     fn check(&self, action: &str) -> Result<()> {
+        ensure!(halt::valid(), halt::Stopped);
         if (self.cancelled)() {
             bail!("{action} cancelled by user");
         }
@@ -270,7 +278,7 @@ pub async fn independent_tap(
     let ticket = tokio::task::spawn_blocking(move || TOUCH.call::<u64>(request)).await??;
     require_access()?;
     ensure!(!cancelled(), "Cancelled by user");
-    TOUCH.call(json!(["tap", ticket]))
+    halt::act("toucher", || TOUCH.call(json!(["tap", ticket])))
 }
 
 /// One independent contact on a pinned, score-bearing game surface. No queued
@@ -315,7 +323,7 @@ pub async fn independent_score_tap(
         require_access()?;
         let commit = confirm(score, &pixels)?;
         if commit {
-            TOUCH.call::<()>(json!(["tap", ticket]))?;
+            halt::act("toucher", || TOUCH.call::<()>(json!(["tap", ticket])))?;
         }
         return Ok((pinned, commit));
     }
@@ -323,6 +331,7 @@ pub async fn independent_score_tap(
 }
 
 pub fn window_tap(window: isize, x: i32, y: i32) -> Result<()> {
+    let _go = begin()?;
     if window == 0 || crate::screenshot::foreground_hwnd() != Some(window) {
         bail!("Target window changed before tap.");
     }
@@ -330,6 +339,7 @@ pub fn window_tap(window: isize, x: i32, y: i32) -> Result<()> {
 }
 
 pub fn hover_point(window: isize, x: i32, y: i32) -> Result<()> {
+    let _go = begin()?;
     check_target(window, x, y)?;
     focus_if_given(window)?;
     move_to(x, y)?;
@@ -348,6 +358,7 @@ pub fn mouse_drag_cancellable<F: Fn() -> bool>(
     cursor: Option<&crate::CursorAnimator>,
     cancelled: F,
 ) -> Result<()> {
+    let _go = begin()?;
     let button = opts.button.unwrap_or(MouseButton::Left);
     let relative = opts.relative || button == MouseButton::Middle;
     check_target(window, fx, fy)?;
@@ -408,6 +419,7 @@ pub fn hold_key<F: Fn() -> bool>(
     duration_ms: u64,
     cancelled: F,
 ) -> Result<u64> {
+    let _go = begin()?;
     let keys = parse_keys(combo)?;
     require_access()?;
     focus_if_given(window)?;
@@ -435,6 +447,7 @@ pub fn relative_move<F: Fn() -> bool>(
     easing: EaseCurve,
     cancelled: F,
 ) -> Result<()> {
+    let _go = begin()?;
     if dx == 0 && dy == 0 {
         return Ok(());
     }
@@ -463,6 +476,7 @@ pub fn mouse_drag_drop_tracked(
     ty: i32,
     cursor: Option<&crate::CursorAnimator>,
 ) -> Result<()> {
+    let _go = begin()?;
     check_target(src_hwnd, fx, fy)?;
     focus_if_given(src_hwnd)?;
     let _restore = RestorePointer::new();
@@ -517,6 +531,7 @@ pub fn mouse_multi_drag_drop_tracked(
     ty: i32,
     cursor: Option<&crate::CursorAnimator>,
 ) -> Result<()> {
+    let _go = begin()?;
     let Some(&(first_x, first_y)) = points.first() else {
         anyhow::bail!("drag_drop requires at least one source item");
     };
@@ -549,6 +564,7 @@ pub fn draw_paced(
     browser: bool,
     cancelled: impl Fn() -> bool,
 ) -> Result<usize> {
+    let _go = begin()?;
     if strokes.is_empty() {
         bail!("draw_strokes requires at least one stroke");
     }
@@ -602,10 +618,7 @@ pub fn foreground_window_rect() -> Option<(isize, i32, i32, i32, i32)> {
 
 fn motion(dx: i32, dy: i32) -> Result<()> {
     require_access()?;
-    if wayland::send(Event::Relative(dx, dy))? {
-        return Ok(());
-    }
-    DESKTOP.call(json!(["relative", dx, dy]))
+    halt::act("souris", || emit(Event::Relative(dx, dy), json!(["relative", dx, dy])))
 }
 
 #[test]

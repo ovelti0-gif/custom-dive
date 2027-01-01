@@ -35,10 +35,9 @@ pub(super) fn cursor_pos() -> Option<(i32, i32)> {
     unsafe { GetCursorPos(&mut saved).ok().map(|()| (saved.x, saved.y)) }
 }
 
+/// Rend la souris où elle était. Après un arrêt, elle ne bouge plus d'elle-même.
 pub(super) fn set_cursor_pos(x: i32, y: i32) {
-    unsafe {
-        let _ = SetCursorPos(x, y);
-    }
+    let _ = halt::act("souris rendue", || unsafe { Ok(SetCursorPos(x, y)?) });
 }
 
 fn send_inputs_raw(inputs: &[INPUT]) -> Result<()> {
@@ -54,7 +53,23 @@ fn send_inputs_raw(inputs: &[INPUT]) -> Result<()> {
 
 fn send_inputs(inputs: &[INPUT]) -> Result<()> {
     super::ensure_not_confirm_dialog(0)?;
-    send_inputs_raw(inputs)
+    halt::act("saisie", || send_inputs_raw(inputs))
+}
+
+/// Touches enfoncées puis lâchées à la fin, quoi qu'il arrive : fin normale, erreur ou arrêt.
+fn press_keys(vks: &[VIRTUAL_KEY]) -> Result<ModifierReleaseGuard> {
+    super::ensure_not_confirm_dialog(0)?;
+    let downs: Vec<INPUT> = vks.iter().map(|&vk| vk_input(vk, false)).collect();
+    let guard = ModifierReleaseGuard(vks.to_vec());
+    // Notées sous le verrou de l'arrêt : il les lâchera toutes, sans exception.
+    if !vks.is_empty() { halt::act("touches", || { for vk in vks { track_key_down(vk.0); } send_inputs_raw(&downs) })?; }
+    Ok(guard)
+}
+fn press_button(button: MouseButton, down: &[INPUT]) -> Result<MouseButtonReleaseGuard> {
+    super::ensure_not_confirm_dialog(0)?;
+    let guard = MouseButtonReleaseGuard(Some((button, button.down_up_flags().1)));
+    halt::act("bouton", || { track_button_down(button); send_inputs_raw(down) })?;
+    Ok(guard)
 }
 
 /// Resolve a point against the observed application (including same-process Chromium/Win32 popups
@@ -161,6 +176,7 @@ impl PointerTarget {
 /// Use a separate touch contact for browser canvases that ignore window messages.
 /// Keep the up event synchronous so cancellation cannot strand a contact.
 pub fn window_tap(window: isize, x: i32, y: i32) -> Result<()> {
+    let _go = begin()?;
     use windows::Win32::UI::Input::Pointer::*;
     use windows::Win32::UI::WindowsAndMessaging::{PT_TOUCH, TOUCH_MASK_CONTACTAREA};
     static READY: std::sync::OnceLock<windows::core::Result<()>> = std::sync::OnceLock::new();
@@ -189,7 +205,7 @@ pub fn window_tap(window: isize, x: i32, y: i32) -> Result<()> {
         let mut before = POINT::default();
         GetCursorPos(&mut before)?;
         let _guard = SyntheticPointerGuard::enter();
-        InjectTouchInput(&[contact]).map_err(|e| anyhow!("Touch down failed: {e}"))?;
+        halt::act("toucher", || InjectTouchInput(&[contact]).map_err(|e| anyhow!("Touch down failed: {e}")))?;
         std::thread::sleep(Duration::from_millis(10));
         contact.pointerInfo.pointerFlags = POINTER_FLAG_UP;
         let up = InjectTouchInput(&[contact]);
@@ -200,7 +216,7 @@ pub fn window_tap(window: isize, x: i32, y: i32) -> Result<()> {
             let mut after = POINT::default();
             GetCursorPos(&mut after)?;
             if (after.x - x).abs() <= 2 && (after.y - y).abs() <= 2 {
-                SetCursorPos(before.x, before.y)?;
+                set_cursor_pos(before.x, before.y);
                 break;
             }
             if after != before || std::time::Instant::now() >= until {
@@ -265,6 +281,7 @@ fn mouse_abs_input(x: i32, y: i32, extra_flags: windows::Win32::UI::Input::Keybo
 /// When called inside a `BatchCursorScope`, restore is deferred until the batch finishes so
 /// hover-scoped hotkeys (like Blender `X` / `Shift+A`) target the clicked panel reliably.
 pub fn mouse_click(window: isize, x: i32, y: i32, right: bool, double: bool) -> Result<()> {
+    let _go = begin()?;
     super::ensure_not_confirm_dialog(window)?;
     let target = PointerTarget::at_with_shell(window, x, y, true)?;
     if window != 0 && !target.is_shell_surface {
@@ -301,15 +318,14 @@ pub fn mouse_click(window: isize, x: i32, y: i32, right: bool, double: bool) -> 
     if have_saved {
         std::thread::sleep(Duration::from_millis(2));
         let _ = send_inputs(&[mouse_abs_input(saved.x, saved.y, Default::default())]);
-        unsafe {
-            let _ = SetCursorPos(saved.x, saved.y);
-        }
+        set_cursor_pos(saved.x, saved.y);
     }
     Ok(())
 }
 
 /// Moves hover focus to `(x, y)` during a hover-scoped hotkey (e.g. Blender `Shift+A` in 3D Viewport).
 pub fn hover_point(window: isize, x: i32, y: i32) -> Result<()> {
+    let _go = begin()?;
     let _target = PointerTarget::at(window, x, y)?;
     if window != 0 {
         let _ = focus_window_by_hwnd(window);
@@ -321,6 +337,7 @@ pub fn hover_point(window: isize, x: i32, y: i32) -> Result<()> {
 
 /// Clic sec, sans rendre la souris : pour enchaîner des milliers de gestes dans Paint.
 pub fn tap(x: i32, y: i32) -> Result<()> {
+    let _go = begin()?;
     let _guard = SyntheticPointerGuard::enter();
     send_inputs(&[mouse_abs_input(x, y, Default::default()), mouse_abs_input(x, y, MOUSEEVENTF_LEFTDOWN), mouse_abs_input(x, y, MOUSEEVENTF_LEFTUP)])
 }
@@ -330,10 +347,11 @@ pub fn trace(path: &[(i32, i32)]) -> Result<()> { trace_paced(path, 12, Duration
 
 /// `group` sommets à la fois, puis une pause.
 pub fn trace_paced(path: &[(i32, i32)], group: usize, pause: Duration) -> Result<()> {
+    let _go = begin()?;
     use windows::Win32::UI::Input::KeyboardAndMouse::MOUSEEVENTF_MOVE_NOCOALESCE;
     let (Some(first), Some(last)) = (path.first(), path.last()) else { return Ok(()) };
     let _guard = SyntheticPointerGuard::enter();
-    send_inputs(&[mouse_abs_input(first.0, first.1, Default::default()), mouse_abs_input(first.0, first.1, MOUSEEVENTF_LEFTDOWN)])?;
+    let held = press_button(MouseButton::Left, &[mouse_abs_input(first.0, first.1, Default::default()), mouse_abs_input(first.0, first.1, MOUSEEVENTF_LEFTDOWN)])?;
     std::thread::sleep(Duration::from_millis(3));
     let mut sent = Ok(());
     for part in path[1..].chunks(group.max(1)) {
@@ -342,19 +360,27 @@ pub fn trace_paced(path: &[(i32, i32)], group: usize, pause: Duration) -> Result
         if sent.is_err() { break; }
         std::thread::sleep(pause);
     }
-    let _ = send_inputs(&[mouse_abs_input(last.0, last.1, MOUSEEVENTF_LEFTUP)]);
+    if sent.is_ok() && send_inputs(&[mouse_abs_input(last.0, last.1, MOUSEEVENTF_LEFTUP)]).is_ok() { untrack_button(MouseButton::Left); }
+    drop(held);
     std::thread::sleep(Duration::from_millis(3));
     sent
 }
 
 /// Souris d'un jeu : un déplacement et les boutons qui changent, en un seul envoi.
 pub fn play_pointer(x: i32, y: i32, from: [bool; 2], to: [bool; 2]) -> Result<()> {
+    let _go = begin()?;
     let _guard = SyntheticPointerGuard::enter();
     let mut events = vec![mouse_abs_input(x, y, Default::default())];
     for (i, (down, up)) in [(MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP), (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)].into_iter().enumerate() {
         if from[i] != to[i] { events.push(mouse_abs_input(x, y, if to[i] { down } else { up })); }
     }
-    send_inputs(&events)
+    super::ensure_not_confirm_dialog(0)?;
+    halt::act("jeu", || {
+        for (i, b) in [MouseButton::Left, MouseButton::Right].into_iter().enumerate() {
+            if to[i] { track_button_down(b); } else if from[i] { untrack_button(b); }
+        }
+        send_inputs_raw(&events)
+    })
 }
 
 impl MouseButton {
@@ -409,31 +435,23 @@ fn mouse_rel_move_input(dx: i32, dy: i32) -> INPUT {
 impl Drop for ModifierReleaseGuard {
     fn drop(&mut self) {
         if !self.0.is_empty() {
-            let ups: Vec<INPUT> = self.0.iter().rev().map(|&vk| {
-                untrack_key(vk.0);
-                vk_input(vk, true)
-            }).collect();
-            let _ = send_inputs(&ups);
+            let ups: Vec<INPUT> = self.0.iter().rev().filter(|vk| still_down(vk.0)).map(|&vk| vk_input(vk, true)).collect();
+            let _ = send_inputs_raw(&ups);
         }
     }
 }
 
 impl MouseButtonReleaseGuard {
     fn release_now(&mut self) -> Result<()> {
-        if let Some((btn, up_flag)) = self.0.take() {
-            untrack_button(btn);
-            send_inputs(&[mouse_button_input(up_flag)])?;
-        }
+        if let Some((btn, up_flag)) = self.0.take() && button_still_down(btn) { send_inputs_raw(&[mouse_button_input(up_flag)])?; }
         Ok(())
     }
 }
 
 impl Drop for MouseButtonReleaseGuard {
     fn drop(&mut self) {
-        if let Some((btn, up_flag)) = self.0.take() {
-            untrack_button(btn);
-            let _ = send_inputs(&[mouse_button_input(up_flag)]);
-        }
+        // `release` : des fichiers en l'air sont d'abord rendus à leur place.
+        if let Some((btn, _)) = self.0.take() && button_still_down(btn) { release(&[], &[btn]); }
     }
 }
 
@@ -448,6 +466,7 @@ pub fn mouse_drag_cancellable<F: Fn() -> bool>(
     cursor: Option<&crate::CursorAnimator>,
     cancelled: F,
 ) -> Result<()> {
+    let _go = begin()?;
     let button = opts.button.unwrap_or(MouseButton::Left);
     let use_relative = opts.relative || button == MouseButton::Middle;
     let _start = PointerTarget::at(window, fx, fy)?;
@@ -487,32 +506,19 @@ pub fn mouse_drag_cancellable<F: Fn() -> bool>(
             .unwrap_or(if is_3d_or_mod { 8 } else { 3 })
             .clamp(1, 50)
     };
-    let (down_flag, up_flag) = button.down_up_flags();
+    let down_flag = button.down_up_flags().0;
 
     // 1. Move to start point & let target window register hover region / gizmo focus
     send_inputs(&[mouse_abs_input(fx, fy, Default::default())])?;
-    unsafe {
-        let _ = SetCursorPos(fx, fy);
-    }
+    set_cursor_pos(fx, fy);
     std::thread::sleep(Duration::from_millis(if is_3d_or_mod { 18 } else { 8 }));
 
     // 2. Press optional modifiers (tracked + RAII guard guarantees release on error/cancel/focus-loss)
-    let _mod_guard = if !mod_vks.is_empty() {
-        for &vk in &mod_vks {
-            track_key_down(vk.0);
-        }
-        let downs: Vec<INPUT> = mod_vks.iter().map(|&vk| vk_input(vk, false)).collect();
-        send_inputs(&downs)?;
-        std::thread::sleep(Duration::from_millis(16));
-        ModifierReleaseGuard(mod_vks)
-    } else {
-        ModifierReleaseGuard(Vec::new())
-    };
+    let _mod_guard = press_keys(&mod_vks)?;
+    if !mod_vks.is_empty() { std::thread::sleep(Duration::from_millis(16)); }
 
     // 3. Send PURE button-down event (not combined with MOVE) and track for emergency release
-    track_button_down(button);
-    send_inputs(&[mouse_button_input(down_flag)])?;
-    let mut btn_guard = MouseButtonReleaseGuard(Some((button, up_flag)));
+    let mut btn_guard = press_button(button, &[mouse_button_input(down_flag)])?;
     std::thread::sleep(Duration::from_millis(hold_ms));
 
     // 4. Smoothly drag across intermediate steps with easing, cancellation, and focus-loss guard
@@ -567,14 +573,17 @@ pub fn mouse_drag_cancellable<F: Fn() -> bool>(
 
     if have_saved {
         let _ = send_inputs(&[mouse_abs_input(saved.x, saved.y, Default::default())]);
-        unsafe {
-            let _ = SetCursorPos(saved.x, saved.y);
-        }
+        set_cursor_pos(saved.x, saved.y);
     }
     Ok(())
 }
 
 pub(super) fn release(keys: &[u16], buttons: &[MouseButton]) {
+    if !buttons.is_empty() && IN_THE_AIR.swap(false, Ordering::SeqCst) {
+        hold_synthetic_escape(400);
+        let _ = send_inputs_raw(&[vk_input(VK_ESCAPE, false), vk_input(VK_ESCAPE, true)]);
+        std::thread::sleep(Duration::from_millis(12));
+    }
     let mut inputs = Vec::with_capacity(keys.len() + buttons.len());
     for btn in buttons.iter().rev() {
         let (_, up) = btn.down_up_flags();
@@ -594,23 +603,19 @@ pub fn hold_key<F: Fn() -> bool>(
     duration_ms: u64,
     cancelled: F,
 ) -> Result<u64> {
+    let _go = begin()?;
     let vks = parse_hotkey_vks(combo)?;
     let clamped = duration_ms.clamp(20, 5000);
     if window != 0 {
         let _ = focus_window_by_hwnd(window);
     }
 
-    for &vk in &vks {
-        track_key_down(vk.0);
-    }
-    let downs: Vec<INPUT> = vks.iter().map(|&vk| vk_input(vk, false)).collect();
-    send_inputs(&downs)?;
-    let _guard = ModifierReleaseGuard(vks);
+    let _guard = press_keys(&vks)?;
 
     let started = std::time::Instant::now();
     let target = Duration::from_millis(clamped);
     while started.elapsed() < target {
-        if cancelled() {
+        if cancelled() || !halt::valid() {
             return Err(anyhow!("hold_key cancelled by user; released held keys"));
         }
         if window != 0 && unsafe { GetForegroundWindow().0 as isize != window } {
@@ -631,6 +636,7 @@ pub fn relative_move<F: Fn() -> bool>(
     easing: EaseCurve,
     cancelled: F,
 ) -> Result<()> {
+    let _go = begin()?;
     if dx == 0 && dy == 0 {
         return Ok(());
     }
@@ -657,6 +663,12 @@ pub fn relative_move<F: Fn() -> bool>(
     Ok(())
 }
 
+/// Des fichiers sont en l'air. Un arrêt appuie sur Échap avant de lâcher le bouton : ils restent où ils étaient.
+struct OleDrag;
+static IN_THE_AIR: AtomicBool = AtomicBool::new(false);
+impl OleDrag { fn start() -> Self { IN_THE_AIR.store(true, Ordering::SeqCst); Self } }
+impl Drop for OleDrag { fn drop(&mut self) { IN_THE_AIR.store(false, Ordering::SeqCst); } }
+
 pub fn mouse_drag_drop_tracked(
     src_hwnd: isize,
     fx: i32,
@@ -666,6 +678,7 @@ pub fn mouse_drag_drop_tracked(
     ty: i32,
     cursor: Option<&crate::CursorAnimator>,
 ) -> Result<()> {
+    let _go = begin()?;
     if src_hwnd != 0 {
         let _ = focus_window_by_hwnd(src_hwnd);
         std::thread::sleep(Duration::from_millis(35));
@@ -678,7 +691,8 @@ pub fn mouse_drag_drop_tracked(
     // 1. Hover & grab the item cleanly (85ms press hold for Windows 11 Explorer DirectUIHWND)
     send_inputs(&[mouse_abs_input(fx, fy, Default::default())])?;
     std::thread::sleep(Duration::from_millis(18));
-    send_inputs(&[mouse_abs_input(fx, fy, MOUSEEVENTF_LEFTDOWN)])?;
+    let ole = OleDrag::start();
+    let mut held = press_button(MouseButton::Left, &[mouse_abs_input(fx, fy, MOUSEEVENTF_LEFTDOWN)])?;
     std::thread::sleep(Duration::from_millis(85));
 
     // 2. Break Windows' SM_CXDRAG / SM_CYDRAG threshold (~24px over 6 steps) so File Explorer
@@ -703,6 +717,7 @@ pub fn mouse_drag_drop_tracked(
     // 3. For cross-window drops, raise destination window to top WITHOUT breaking OLE drag capture!
     if let Some(dh_raw) = dst_hwnd.filter(|&h| h != 0 && h != src_hwnd) {
         let dh = HWND(dh_raw as *mut core::ffi::c_void);
+        halt::check("fenêtre")?;
         unsafe {
             if IsIconic(dh).as_bool() {
                 let _ = ShowWindow(dh, SW_RESTORE);
@@ -756,14 +771,14 @@ pub fn mouse_drag_drop_tracked(
     std::thread::sleep(Duration::from_millis(150));
     send_inputs(&[mouse_abs_input(tx + 3, ty, Default::default())])?;
     std::thread::sleep(Duration::from_millis(40));
-    send_inputs(&[mouse_abs_input(tx + 3, ty, MOUSEEVENTF_LEFTUP)])?;
+    // Lâcher ici est le vrai dépôt : après un arrêt, il n'a pas lieu.
+    halt::act("dépôt", || held.release_now())?;
+    drop(ole);
     std::thread::sleep(Duration::from_millis(45));
 
     if have_saved {
         let _ = send_inputs(&[mouse_abs_input(saved.x, saved.y, Default::default())]);
-        unsafe {
-            let _ = SetCursorPos(saved.x, saved.y);
-        }
+        set_cursor_pos(saved.x, saved.y);
     }
     Ok(())
 }
@@ -779,6 +794,7 @@ pub fn mouse_multi_drag_drop_tracked(
     ty: i32,
     cursor: Option<&crate::CursorAnimator>,
 ) -> Result<()> {
+    let _go = begin()?;
     let Some(&(first_x, first_y)) = points.first() else {
         return Err(anyhow!("drag_drop requires at least one source item"));
     };
@@ -803,9 +819,7 @@ pub fn mouse_multi_drag_drop_tracked(
         std::thread::sleep(Duration::from_millis(40));
 
         // 2. Ctrl+Click remaining items with RAII release guard
-        let _ctrl_guard = ModifierReleaseGuard(vec![VK_CONTROL]);
-        track_key_down(VK_CONTROL.0);
-        send_inputs(&[vk_input(VK_CONTROL, false)])?;
+        let _ctrl_guard = press_keys(&[VK_CONTROL])?;
         std::thread::sleep(Duration::from_millis(20));
         for &(px, py) in &points[1..] {
             send_inputs(&[mouse_abs_input(px, py, Default::default())])?;
@@ -833,6 +847,7 @@ pub fn draw_paced(
     browser: bool,
     cancelled: impl Fn() -> bool,
 ) -> Result<usize> {
+    let _go = begin()?;
     if strokes.is_empty() {
         return Err(anyhow!("draw_strokes requires at least one stroke"));
     }
@@ -862,7 +877,7 @@ pub fn draw_paced(
         send_inputs(&[mouse_abs_input(first.0, first.1, Default::default())])?;
         if let Some(c) = cursor { c.follow(first.0, first.1); }
         std::thread::sleep(Duration::from_millis(5));
-        send_inputs(&[mouse_abs_input(first.0, first.1, MOUSEEVENTF_LEFTDOWN)])?;
+        let held = press_button(MouseButton::Left, &[mouse_abs_input(first.0, first.1, MOUSEEVENTF_LEFTDOWN)])?;
         std::thread::sleep(Duration::from_millis(6));
 
         // One SendInput packet per stroke prevents physical mouse moves from being
@@ -886,10 +901,10 @@ pub fn draw_paced(
                 Ok::<(),anyhow::Error>(())
             })
         } else { send_inputs(&packet) };
-        if let Err(err) = sent {
-            let _ = send_inputs(&[mouse_abs_input(last.0, last.1, MOUSEEVENTF_LEFTUP)]);
-            return Err(err);
-        }
+        // En cas d'erreur ou d'arrêt, `held` lâche le bouton en sortant.
+        sent?;
+        untrack_button(MouseButton::Left);
+        drop(held);
         if let Some(c) = cursor { c.follow(last.0, last.1); }
         std::thread::sleep(Duration::from_millis(10));
         drawn += 1;
@@ -904,6 +919,7 @@ pub fn draw_paced(
 /// YouTube, Dia, Chrome), Electron, VS Code, and Blender scroll reliably even when the user's
 /// physical cursor is on another monitor, while atomically restoring the physical cursor!
 pub fn mouse_scroll(window: isize, (x, y): (i32, i32), direction: &str, ticks: i32) -> Result<()> {
+    let _go = begin()?;
     super::ensure_not_confirm_dialog(window)?;
     let _target = PointerTarget::at(window, x, y)?;
     if window != 0 {
@@ -951,15 +967,14 @@ pub fn mouse_scroll(window: isize, (x, y): (i32, i32), direction: &str, ticks: i
     if have_saved {
         std::thread::sleep(Duration::from_millis(10));
         let _ = send_inputs(&[mouse_abs_input(saved.x, saved.y, Default::default())]);
-        unsafe {
-            let _ = SetCursorPos(saved.x, saved.y);
-        }
+        set_cursor_pos(saved.x, saved.y);
     }
     Ok(())
 }
 
 /// Une lettre, une seule par appel : plusieurs d'un coup se répètent dans le Bloc-notes de Windows 11.
 pub fn type_one(ch: char) -> Result<()> {
+    let _go = begin()?;
     if ch == '\n' || ch == '\t' {
         let key = if ch == '\n' { VK_RETURN } else { VK_TAB };
         return send_inputs(&[vk_input(key, false), vk_input(key, true)]);
@@ -976,6 +991,7 @@ pub fn type_one(ch: char) -> Result<()> {
 
 /// Frappe simple, lettre par lettre. Pour écrire dans une appli, voir `typing::write_text`.
 pub fn type_unicode_text(text: &str) -> Result<()> {
+    let _go = begin()?;
     for (i, ch) in text.chars().filter(|c| *c != '\r').enumerate() {
         if i > 0 { std::thread::sleep(Duration::from_millis(crate::typing::KEY_PAUSE_MS)); }
         type_one(ch)?;
@@ -1009,39 +1025,25 @@ fn parse_hotkey_vks(combo: &str) -> Result<Vec<VIRTUAL_KEY>> {
 /// hold pacing so OpenGL/Vulkan apps like Blender (`GHOST_SystemWin32`), games, Excalidraw,
 /// and Chromium register every shortcut cleanly!
 pub fn send_hotkey(combo: &str) -> Result<()> {
+    let _go = begin()?;
     let vks = parse_hotkey_vks(combo)?;
     let sends_escape = vks.contains(&VK_ESCAPE);
     if sends_escape {
         hold_synthetic_escape(220);
     }
-    if vks.len() == 1 {
-        send_inputs(&[vk_input(vks[0], false)])?;
-        std::thread::sleep(Duration::from_millis(8));
-        send_inputs(&[vk_input(vks[0], true)])?;
-        if sends_escape {
-            hold_synthetic_escape(180);
-        }
-        return Ok(());
-    }
-
-    let (mods, main_keys) = vks.split_at(vks.len() - 1);
-    let main_vk = main_keys[0];
-
-    let mod_downs: Vec<INPUT> = mods.iter().map(|&vk| vk_input(vk, false)).collect();
-    send_inputs(&mod_downs)?;
-    std::thread::sleep(Duration::from_millis(10));
-
-    send_inputs(&[vk_input(main_vk, false)])?;
-    std::thread::sleep(Duration::from_millis(10));
-    send_inputs(&[vk_input(main_vk, true)])?;
-    std::thread::sleep(Duration::from_millis(6));
-
-    let mod_ups: Vec<INPUT> = mods.iter().rev().map(|&vk| vk_input(vk, true)).collect();
-    let res = send_inputs(&mod_ups);
-    if sends_escape {
-        hold_synthetic_escape(180);
-    }
-    res
+    let (mods, main) = vks.split_at(vks.len() - 1);
+    let done = (|| {
+        // Lâchées dans l'ordre inverse, même si un arrêt tombe entre deux touches.
+        let _mods = press_keys(mods)?;
+        if !mods.is_empty() { std::thread::sleep(Duration::from_millis(10)); }
+        let main = press_keys(main)?;
+        std::thread::sleep(Duration::from_millis(if mods.is_empty() { 8 } else { 10 }));
+        drop(main);
+        if !mods.is_empty() { std::thread::sleep(Duration::from_millis(6)); }
+        Ok(())
+    })();
+    if sends_escape { hold_synthetic_escape(180); }
+    done
 }
 
 fn is_extended_vk(vk: VIRTUAL_KEY) -> bool {
@@ -1193,6 +1195,7 @@ fn focus_with_deadline(hwnd: HWND) -> Result<()> {
         }
     }
     let raw = hwnd.0 as isize;
+    halt::check("fenêtre devant")?;
     within(Duration::from_millis(900), move || bring_to_front(HWND(raw as *mut core::ffi::c_void)))
         .ok_or_else(|| anyhow!("The app did not come to the front in time. It may have stopped responding."))
 }
@@ -1231,6 +1234,7 @@ fn bring_to_front(hwnd: HWND) {
 }
 
 pub fn manage_window_hwnd(hwnd_raw: isize, action: WindowAction) -> Result<()> {
+    let _go = begin()?;
     let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
     if hwnd.0.is_null() {
         return Err(anyhow!("invalid window handle"));

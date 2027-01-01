@@ -107,7 +107,7 @@ async fn four_windows_move_together_without_mixing_keys() {
     assert!(done.iter().all(|d| d.ok), "{done:?}");
     assert!(!sim.state.clash.load(Ordering::SeqCst), "deux gestes réels en même temps, ou dans la mauvaise fenêtre");
     assert_eq!(sim.said(1), ["press Paul (direct message)", "click Message @Paul", "write salut", "keys enter"]);
-    assert_eq!(sim.said(4), ["keys ctrl+t", "write https://humanbenchmark.com/", "keys enter"]);
+    assert_eq!(sim.said(4), [if cfg!(target_os = "macos") { "keys cmd+t" } else { "keys ctrl+t" }, "write https://humanbenchmark.com/", "keys enter"]);
     assert_eq!(sim.state.playing.lock().len(), 2);
     assert!(together * 10 < one_by_one * 8, "{together} contre {one_by_one}");
 }
@@ -147,7 +147,7 @@ async fn stop_ends_every_branch() {
     let plan = json!({"branches": [{"name": "Discord", "steps": [{"tool": "wait", "args": {"ms": 9000}}]}, {"name": "Spotify", "steps": [{"tool": "wait", "args": {"ms": 9000}}, {"tool": "media", "args": {}}]}]});
     let (sim, hub) = (Sim::new(), SteeringHub::new());
     let stop = hub.clone();
-    tokio::spawn(async move { Sim::wait(120).await; stop.stop_everything(); });
+    buadive_core::halt::spawn(async move { Sim::wait(120).await; stop.stop_everything(buadive_core::halt::Why::Voice); });
     let t = Instant::now();
     let done = run(read(&plan).unwrap(), sim.clone(), "", Some(hub)).await;
     assert!(t.elapsed() < Duration::from_millis(600) && done.iter().all(|d| !d.ok && d.note == "stopped"), "{done:?}");

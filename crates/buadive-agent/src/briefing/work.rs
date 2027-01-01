@@ -193,7 +193,7 @@ pub async fn check(tools: &Tools, mut s: Story, seen: &(dyn Fn(String) + Sync)) 
 
 /// Ouvre les liens d'une histoire. Un article que l'IA a déjà ouvert compte, même si notre lecteur est refusé.
 pub async fn open_all(tools: &Tools, s: &mut Story, opened: &[String], mut proof: Option<&mut Evidence>) {
-    let reading: Vec<_> = s.sources.iter().map(|x| tokio::spawn((tools.read)(x.url.clone()))).collect();
+    let reading: Vec<_> = s.sources.iter().map(|x| buadive_core::halt::spawn((tools.read)(x.url.clone()))).collect();
     for (x, page) in s.sources.iter_mut().zip(reading) {
         let page = page.await.unwrap_or_else(|e| Err(anyhow!("{e}")));
         x.ouverte = opened.iter().any(|u| u.trim_end_matches('/') == x.url.trim_end_matches('/'));

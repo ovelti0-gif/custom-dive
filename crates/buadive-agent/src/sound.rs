@@ -99,8 +99,8 @@ mod live {
     use windows::Win32::System::Com::*;
 
     /// COM ouvert sur ce fil le temps d'une lecture.
-    pub(super) struct Com(bool);
-    impl Com { pub(super) fn open() -> Self { Self(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok()) } }
+    pub(crate) struct Com(bool);
+    impl Com { pub(crate) fn open() -> Self { Self(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok()) } }
     impl Drop for Com { fn drop(&mut self) { if self.0 { unsafe { CoUninitialize() } } } }
 
     unsafe fn meters() -> windows::core::Result<Vec<(u32, IAudioMeterInformation)>> {
@@ -154,6 +154,12 @@ mod live {
     }
     fn plays(s: &Session) -> bool { s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|s| s == Status::Playing) }
 
+    /// Ce qui joue, sinon ce que Windows met en avant.
+    pub fn playing_first() -> Option<Session> {
+        let all = sessions().ok()?;
+        all.iter().filter(|(s, _)| plays(s)).max_by_key(|(_, c)| *c).or_else(|| all.iter().max_by_key(|(_, c)| *c)).map(|(s, _)| s.clone())
+    }
+
     pub fn tracks() -> Vec<Track> {
         let _com = Com::open();
         sessions().unwrap_or_default().iter().map(|(s, current)| {
@@ -166,6 +172,7 @@ mod live {
     }
 
     pub fn media_of(what: Move, app: &str) -> Option<bool> {
+        buadive_core::halt::check("lecture").ok()?;
         let _com = Com::open();
         let all: Vec<Session> = sessions().ok()?.into_iter().map(|(s, _)| s).filter(|s| s.SourceAppUserModelId().is_ok_and(|h| is_player(&app_name(&h.to_string_lossy()), app))).collect();
         let first = all.first()?;
@@ -189,6 +196,7 @@ mod live {
 
     /// Volume du PC ou d'une appli, de 0 à 100. Rend la valeur obtenue, et si le son est coupé.
     pub fn volume(level: Level, app: Option<&str>) -> windows::core::Result<Option<(u8, bool)>> {
+        if buadive_core::halt::check("son").is_err() { return Ok(None); }
         let _com = Com::open();
         let next = |now: f32| match level { Level::By(d) => (now + f32::from(d) / 100.).clamp(0., 1.), Level::To(v) => f32::from(v) / 100., _ => now };
         let mute = |was: bool| match level { Level::Mute => true, Level::Unmute | Level::To(_) => false, Level::By(d) => was && d < 0 };
@@ -220,6 +228,7 @@ mod live {
 
     /// `Some(vrai)` : fait et vérifié. `Some(faux)` : c'était déjà le cas. `None` : aucune appli ne répond, essayer autrement.
     pub fn media(what: Move) -> Option<bool> {
+        buadive_core::halt::check("lecture").ok()?;
         let _com = Com::open();
         let all = sessions().ok().filter(|a| !a.is_empty())?;
         let title = |s: &Session| s.TryGetMediaPropertiesAsync().and_then(|p| p.get()).and_then(|p| p.Title()).ok();
@@ -253,6 +262,9 @@ mod live {
     }
 }
 
+#[cfg(windows)]
+pub(crate) use live::{playing_first, Com};
+
 /// Une appli nommée par l'utilisateur, ou « YouTube » pour ce qui joue dans un navigateur.
 pub fn is_player(track_app: &str, said: &str) -> bool {
     let (app, said) = (buadive_core::french::fold(track_app), buadive_core::french::fold(said));
@@ -279,7 +291,7 @@ pub async fn media_of(what: Move, app: &str) -> Option<bool> {
 
 #[cfg(windows)]
 async fn off_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
-    tokio::time::timeout(Duration::from_secs(4), tokio::task::spawn_blocking(f)).await.ok()?.ok()
+    tokio::time::timeout(Duration::from_secs(4), buadive_core::halt::blocking(f)).await.ok()?.ok()
 }
 
 /// Lit le son et les titres. `None` si Windows ne répond pas.

@@ -1,5 +1,5 @@
 //! Lettres nettes : placées au quart de pixel, avec un cache qui disparaît avec le panneau.
-use crate::typography::{face_for, inter, shape_visual};
+use crate::typography::{face_for, inter, shape_visual, Face, Named};
 use std::collections::HashMap;
 use tiny_skia::Pixmap;
 
@@ -8,7 +8,8 @@ const FINE: usize = 4;
 struct Glyph { w: i32, h: i32, left: i32, top: i32, cover: Vec<u8> }
 
 #[derive(Default)]
-pub struct Ink { glyphs: HashMap<(char, bool, u16, u8), Glyph>, widths: HashMap<(char, bool), f32> }
+pub struct Ink { /// Police du style. Un signe qu'elle n'a pas vient de celle de l'application.
+    named: Option<&'static Named>, glyphs: HashMap<(char, bool, u16, u8), Glyph>, widths: HashMap<(char, bool), f32> }
 
 pub type Rgb = (u8, u8, u8);
 
@@ -93,10 +94,20 @@ pub fn plate(pix: &mut Pixmap, rect: (f32, f32, f32, f32), r: f32, fill: Rgb, bo
     }
 }
 
+/// Le signe dans la police du style, si elle l'a.
+fn own(named: Option<&'static Named>, c: char, bold: bool) -> Option<Face<'static>> { named?.face(c, bold) }
+
 impl Ink {
+    pub fn new(font: &str) -> Self { Self { named: crate::typography::named(font), ..Self::default() } }
+    /// Espace entre deux mots, pour une taille de 1. Une police du style garde la sienne.
+    pub fn space(&mut self) -> f32 { if self.named.is_some() { self.advance(' ', false).clamp(0.2, 0.65) } else { 0.27 } }
+    /// Un mot surligné se dessine gras : avec une autre police, sa largeur en dépend trop pour l'oublier.
+    pub fn heavy(&self, bold: bool, marked: bool) -> bool { bold || marked && self.named.is_some() }
+
     /// Largeur d'une lettre pour une taille de 1.
     fn advance(&mut self, c: char, bold: bool) -> f32 {
-        *self.widths.entry((c, bold)).or_insert_with(|| inter(bold).map_or(0.55, |f| face_for(f, c).0.metrics(c, 100.).advance_width / 100. - if bold { 0.022 } else { 0.011 }))
+        let named = self.named;
+        *self.widths.entry((c, bold)).or_insert_with(|| if let Some(f) = own(named, c, bold) { f.advance(c, 100.) / 100. } else { inter(bold).map_or(0.55, |f| face_for(f, c).0.advance(c, 100.) / 100. - if bold { 0.022 } else { 0.011 }) })
     }
 
     pub fn width(&mut self, text: &str, px: f32, bold: bool) -> f32 { shape_visual(text).chars().map(|c| self.advance(c, bold)).sum::<f32>() * px }
@@ -112,7 +123,7 @@ impl Ink {
             let whole = pen.floor();
             let phase = (((pen - whole) * FINE as f32) as usize).min(FINE - 1);
             let advance = self.advance(c, bold) * px;
-            let glyph = self.glyphs.entry((c, bold, (px * 8.) as u16, phase as u8)).or_insert_with(|| rasterize(c, px, bold, phase));
+            let glyph = self.glyphs.entry((c, bold, (px * 8.) as u16, phase as u8)).or_insert_with(|| rasterize(own(self.named, c, bold), c, px, bold, phase));
             let data = pix.data_mut();
             for row in 0..glyph.h {
                 let dy = base + glyph.top + row;
@@ -134,11 +145,11 @@ impl Ink {
 }
 
 /// Dessine quatre fois plus grand, puis réduit en décalant du quart de pixel voulu.
-fn rasterize(c: char, px: f32, bold: bool, phase: usize) -> Glyph {
+fn rasterize(own: Option<Face>, c: char, px: f32, bold: bool, phase: usize) -> Glyph {
     let empty = Glyph { w: 0, h: 0, left: 0, top: 0, cover: Vec::new() };
     let Some(font) = inter(bold) else { return empty };
     let n = FINE as i32;
-    let (m, big) = face_for(font, c).0.rasterize(c, px * FINE as f32);
+    let (m, big) = own.unwrap_or_else(|| face_for(font, c).0).rasterize(c, px * FINE as f32);
     if m.width == 0 || m.height == 0 { return empty; }
     let (x0, y0) = (m.xmin + phase as i32, -(m.height as i32) - m.ymin);
     let (left, top) = (x0.div_euclid(n), y0.div_euclid(n));

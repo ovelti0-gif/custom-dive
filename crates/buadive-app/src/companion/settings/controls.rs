@@ -116,11 +116,18 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                     .key("seg-answer-style").fit()
                     .on_pick(|s: &mut CompanionState, idx: usize, _| {
                         s.cfg_snapshot.answer_style = STYLES[idx];
+                        // Choisir ici remet l'apparence d'origine : le style inventé reste dans l'historique.
+                        if buadive_core::style::chosen().is_some() { buadive_core::style::store::put(None); crate::notch::wake(); }
                         s.commit_config(true);
                         // Un exemple tout de suite, là où sont les réponses.
                         if s.deps.is_some() { buadive_cursor::show_caption(&tr("Here is what my **answers** will look like."), std::time::Duration::from_secs(6)); }
                     })
                     .build(k))))
+            .children((s.deps.is_some() && buadive_core::style::chosen().is_some()).then(|| line().pb(6.)
+                .child(label_column().gap(2.)
+                    .child(text("Custom look").font(inter_style(13.0, 500.0).lh(16.0)).color(text_primary()))
+                    .child(text("You asked for a look of your own. You can always go back.").font(inter_style(11.5, 400.0).lh(15.0)).color(text_dim()).wrap()))
+                .child(Button::new(tr("Original look")).variant(ButtonVariant::Neutral).control_size(ControlSize::Small).on_press(|_: &mut CompanionState| { buadive_core::style::store::put(None); crate::notch::wake(); }).build(k).key("btn-original-look"))))
             .child(toggle_row(
                 &format!("Close to {TRAY}"),
                 &format!("Closing the window hides it to the {TRAY} while keeping the Dynamic Notch and shortcuts active."),
@@ -183,12 +190,12 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
                 k,
             ))
             .child(toggle_row(
-                "Mouse override",
-                "Cancel when you move the mouse quickly during a glide.",
-                s.cfg_snapshot.human_override_enabled,
+                "Taking the mouse stops me",
+                "Move the mouse yourself during an action and it stops. Say \"resume\" to go on.",
+                s.cfg_snapshot.pause_on_mouse,
                 "sw-override",
                 |s: &mut CompanionState| {
-                    s.cfg_snapshot.human_override_enabled = !s.cfg_snapshot.human_override_enabled;
+                    s.cfg_snapshot.pause_on_mouse = !s.cfg_snapshot.pause_on_mouse;
                     s.commit_config(true);
                 },
                 k,
@@ -228,17 +235,6 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
             )),
     );
     let safety = section_card("Permissions and network", col().w_full().gap(10.)
-            .child(toggle_row(
-                "Bypass action permissions",
-                "Allow sending, posting, commenting and deleting without asking first.",
-                !s.cfg_snapshot.confirm_dialog_enabled,
-                "sw-confirm-dlg",
-                |s: &mut CompanionState| {
-                    s.cfg_snapshot.confirm_dialog_enabled = !s.cfg_snapshot.confirm_dialog_enabled;
-                    s.commit_config(true);
-                },
-                k,
-            ))
             .child(toggle_row(
                 "Track network health",
                 "Detect weak or offline internet and distinguish it from slow AI providers.",
@@ -441,5 +437,5 @@ pub(super) fn control_settings(s: &CompanionState, k: &Kit, stack: bool) -> El {
             } else { col() }),
     );
 
-    col().w_full().gap(16.).child(appearance).child(tasks).child(safety).child(other)
+    col().w_full().gap(16.).child(appearance).child(tasks).child(super::trust::trust_settings(s, k)).child(safety).child(other)
 }

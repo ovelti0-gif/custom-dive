@@ -8,6 +8,17 @@ use windows::core::PCWSTR;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
+/// Ouvre le dossier avec le fichier choisi. Le fichier lui-même n'est jamais lancé.
+pub(super) fn reveal(file: &Path) -> Result<()> {
+    buadive_core::halt::check("montrer")?;
+    buadive_core::zones::path(&file.to_string_lossy())?;
+    if !file.exists() { return Err(anyhow!("file not found")); }
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (op, exe, args) = (wide("open"), wide("explorer.exe"), wide(&format!("/select,\"{}\"", file.display())));
+    let res = unsafe { ShellExecuteW(None, PCWSTR(op.as_ptr()), PCWSTR(exe.as_ptr()), PCWSTR(args.as_ptr()), PCWSTR::null(), SW_SHOWNORMAL) };
+    if res.0 as isize > 32 { Ok(()) } else { Err(anyhow!("Explorer could not open")) }
+}
+
 /// Instant apps and aliases.
 pub(super) const BUILTINS: &[(&str, &str)] = &[
     ("Calculator", "calc.exe"),

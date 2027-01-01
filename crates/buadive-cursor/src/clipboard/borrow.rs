@@ -158,6 +158,24 @@ fn serve(limit: Duration, done: impl Fn() -> bool) {
     }
 }
 
+/// L'appli qui a copié demande que personne ne le garde.
+pub(super) fn kept_out() -> bool {
+    use windows::Win32::System::DataExchange::{GetClipboardData, IsClipboardFormatAvailable, RegisterClipboardFormatW};
+    unsafe {
+        if IsClipboardFormatAvailable(RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"))).is_ok() || IsClipboardFormatAvailable(RegisterClipboardFormatW(w!("Clipboard Viewer Ignore"))).is_ok() { return true; }
+        let history = RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory"));
+        if IsClipboardFormatAvailable(history).is_err() { return false; }
+        // Illisible : par prudence, comme un refus.
+        let Ok(_open) = Open::new(HWND::default()) else { return true };
+        let Ok(h) = GetClipboardData(history) else { return true };
+        let p = GlobalLock(windows::Win32::Foundation::HGLOBAL(h.0)) as *const u32;
+        if p.is_null() { return true; }
+        let no = *p == 0;
+        let _ = GlobalUnlock(windows::Win32::Foundation::HGLOBAL(h.0));
+        no
+    }
+}
+
 /// Met `text` dans le presse-papiers, appelle `paste` (Ctrl+V), et rend l'ancien contenu un peu après la lecture.
 /// Rend `true` quand l'appli a bien lu le texte. Une erreur : rien n'a été collé et l'ancien contenu est intact.
 pub fn with_borrowed_clipboard(text: &str, paste: impl FnOnce() -> Result<()> + Send) -> Result<bool> {

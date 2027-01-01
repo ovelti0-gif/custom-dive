@@ -129,7 +129,7 @@ async fn a_local_model_works_from_the_pages_the_browser_found() {
     t.desk.byok.openai_base_url = format!("http://{}", l.local_addr().unwrap());
     let seen = Arc::new(parking_lot::Mutex::new(String::new()));
     let log = seen.clone();
-    tokio::spawn(async move {
+    buadive_core::halt::spawn(async move {
         while let Ok((mut s, _)) = l.accept().await {
             let mut all = Vec::new();
             let mut buf = [0u8; 65_536];

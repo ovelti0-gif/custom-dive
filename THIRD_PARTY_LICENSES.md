@@ -279,6 +279,7 @@ Built into the program. Their full texts are in each package on crates.io.
 - matchers 0.2.0: MIT
 - matrixmultiply 0.3.11: MIT/Apache-2.0
 - memchr 2.8.4: Unlicense OR MIT
+- memmap2 0.9.12: MIT OR Apache-2.0
 - miniz_oxide 0.8.9: MIT OR Zlib OR Apache-2.0
 - miniz_oxide 0.9.1: MIT OR Zlib OR Apache-2.0
 - mint 0.5.9: MIT

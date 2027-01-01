@@ -26,6 +26,13 @@ pub enum ClipboardContent {
     Empty,
 }
 
+/// Le texte qui vient d'être copié, sauf si l'appli demande qu'il ne soit pas retenu : gestionnaires de mots de passe, et nos propres emprunts.
+pub fn copied_text() -> Option<String> {
+    #[cfg(windows)]
+    if borrow::kept_out() { return None; }
+    match clipboard_read(32_000).ok()? { ClipboardContent::Text(t) => Some(t), _ => None }
+}
+
 /// Reads current Windows clipboard text (truncated cleanly to `max_chars`), or reports if the
 /// clipboard currently holds an image.
 pub fn clipboard_read(max_chars: usize) -> Result<ClipboardContent> {
@@ -59,6 +66,7 @@ pub fn clipboard_read(max_chars: usize) -> Result<ClipboardContent> {
 
 /// Copies UTF-8 text to the Windows clipboard in <2ms.
 pub fn clipboard_write_text(text: &str) -> Result<()> {
+    buadive_core::halt::check("presse-papiers")?;
     let mut cb = clipboard()?;
     cb.set_text(text.to_string())
         .context("failed to write text to the clipboard")
@@ -72,6 +80,7 @@ pub fn clipboard_image() -> Result<(usize, usize, Vec<u8>)> {
 }
 
 pub fn clipboard_write_image_rgba(width: usize, height: usize, rgba: Vec<u8>) -> Result<()> {
+    buadive_core::halt::check("presse-papiers")?;
     let expected = width
         .checked_mul(height)
         .and_then(|px| px.checked_mul(4))
@@ -112,6 +121,7 @@ pub fn clipboard_write_image_file(raw_path: &str) -> Result<(PathBuf, u32, u32)>
 /// format (identical to Ctrl+C in File Explorer), ready for instant `Ctrl+V` file paste into
 /// Discord, WhatsApp, Slack, Gmail, File Explorer, or any file-accepting app!
 pub fn clipboard_write_files(paths: &[String]) -> Result<Vec<PathBuf>> {
+    buadive_core::halt::check("presse-papiers")?;
     let mut resolved = Vec::new();
     for raw in paths {
         let p = resolve_user_file_path(raw);
@@ -119,6 +129,7 @@ pub fn clipboard_write_files(paths: &[String]) -> Result<Vec<PathBuf>> {
             return Err(anyhow!("file not found for clipboard copy: {}", p.display()));
         }
         let abs = std::fs::canonicalize(&p).unwrap_or(p);
+        buadive_core::zones::path(&abs.to_string_lossy())?;
         // Strip Windows \\?\ extended-length prefix so Explorer/Chromium CF_HDROP consumers accept it
         let clean_str = abs.to_string_lossy();
         let normalized = clean_str

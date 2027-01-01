@@ -44,6 +44,9 @@ pub fn is_keeper(program: &str, title: &str) -> bool {
         && ["google password manager", "gestionnaire de mots de passe de google", "gestionnaire de mots de passe", "gestionnaire de mots de passe google", "password manager", "passwords", "mots de passe", "mots de passe enregistres", "bitwarden", "bitwarden web vault", "bitwarden password manager", "1password", "lastpass", "dashlane", "proton pass", "nordpass"].contains(&page.as_str())
 }
 
+/// Une appli jamais regardée : gestionnaire de mots de passe, ou interdite par l'utilisateur. Vaut même si elle n'est que visible à côté.
+pub fn never_seen(program: &str, title: &str) -> bool { is_keeper(program, title) || crate::zones::window(program.rsplit(['\\', '/']).next().unwrap_or(program), title).is_err() || crate::config::excluded_now(program, title) }
+
 /// Ce qui reste visible d'une zone sous d'autres fenêtres.
 pub fn visible(area: Area, above: &[Area]) -> Vec<Area> {
     let mut left = vec![area];

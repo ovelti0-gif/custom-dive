@@ -137,7 +137,7 @@ impl ObservationRing {
             return;
         }
         let ring = self.clone();
-        tokio::spawn(async move {
+        buadive_core::halt::spawn(async move {
             let mut last_luma: Option<buadive_cursor::cv_watch::LumaFrame> = None;
             let mut last_infer_at: Option<Instant> = None;
             loop {
@@ -150,7 +150,7 @@ impl ObservationRing {
                     ring.visual_enabled.store(false, Ordering::SeqCst);
                     continue;
                 }
-                let luma_res = tokio::task::spawn_blocking(|| {
+                let luma_res = buadive_core::halt::blocking(|| {
                     buadive_cursor::cv_watch::capture_cv_frame(None)
                 })
                 .await
@@ -181,7 +181,7 @@ impl ObservationRing {
                                 .map(|s| s.window.title.clone())
                                 .unwrap_or_default();
                             let goal = ring.goal_hint.read().clone();
-                            let shot = tokio::task::spawn_blocking(|| {
+                            let shot = buadive_core::halt::blocking(|| {
                                 buadive_cursor::capture_screenshot(
                                     buadive_cursor::ScreenResolution::P480,
                                     buadive_cursor::ScreenshotScope::Window,
@@ -236,8 +236,8 @@ impl ObservationRing {
         let ring = self.clone();
         let hwnd = snap.map_or(0, |s| s.window.hwnd);
         let win_title = snap.map(|s| s.window.title.clone()).unwrap_or_default();
-        tokio::spawn(async move {
-            let shot = tokio::task::spawn_blocking(|| {
+        buadive_core::halt::spawn(async move {
+            let shot = buadive_core::halt::blocking(|| {
                 buadive_cursor::capture_screenshot(
                     buadive_cursor::ScreenResolution::P480,
                     buadive_cursor::ScreenshotScope::Window,
@@ -273,7 +273,7 @@ impl ObservationRing {
     /// `latest_observed` on UIA change events ONLY while `active` is true (zero idle CPU!).
     pub fn spawn_event_refresher(&self, uia: UiaEngine, signal: UiaChangeSignal) {
         let ring = self.clone();
-        tokio::spawn(async move {
+        buadive_core::halt::spawn(async move {
             let mut rx = signal.subscribe();
             while rx.changed().await.is_ok() {
                 if !ring.active.load(Ordering::Acquire) {

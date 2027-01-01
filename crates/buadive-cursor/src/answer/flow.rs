@@ -108,7 +108,7 @@ pub fn lay(doc: &Doc, ink: &mut Ink, set: &Setting) -> Flow {
 /// Pose des mots à la suite et rend le bas de la dernière ligne.
 #[allow(clippy::too_many_arguments)]
 fn run(f: &mut Flow, ink: &mut Ink, words: &[Word], left: f32, right: f32, top: f32, line: f32, px: f32, bold: bool, muted: bool) -> f32 {
-    let space = px * 0.27;
+    let space = px * ink.space();
     // Un groupe ne se coupe pas : mots collés, « 20 % », « quoi ? ».
     let mut groups: Vec<Vec<&Word>> = Vec::new();
     for w in words { match groups.last_mut() { Some(g) if w.joined || w.glued => g.push(w), _ => groups.push(vec![w]) } }
@@ -119,7 +119,7 @@ fn run(f: &mut Flow, ink: &mut Ink, words: &[Word], left: f32, right: f32, top: 
     let mut before = 0f32;
     let base = |y: f32| y + line * 0.5 + px * 0.36;
     for g in groups {
-        let widths: Vec<f32> = g.iter().map(|w| ink.width(&w.text, px, bold || w.style.bold)).collect();
+        let widths: Vec<f32> = g.iter().map(|w| ink.width(&w.text, px, ink.heavy(bold || w.style.bold, w.style.mark))).collect();
         let edges: f32 = g.windows(2).map(|p| (air(p[0]) - air(p[1])).abs()).sum::<f32>() + (air(g[0]) - before).abs() + air(g[g.len() - 1]);
         let total: f32 = widths.iter().sum::<f32>() + g[1..].iter().filter(|w| !w.joined).count() as f32 * space + edges;
         if x > left && x + space + total > right { x = left; y += line; before = 0.; }
@@ -170,7 +170,7 @@ fn table(f: &mut Flow, ink: &mut Ink, rows: &[Vec<Vec<Word>>], header: bool, roo
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0).min(8);
     if columns == 0 { return top; }
     let (gap, small) = (px * 1.3, px * 0.95);
-    let natural = |ink: &mut Ink, c: &[Word], bold: bool| c.iter().map(|w| ink.width(&w.text, small, bold || w.style.bold) + if w.joined { 0. } else { small * 0.27 }).sum::<f32>();
+    let natural = |ink: &mut Ink, c: &[Word], bold: bool| c.iter().map(|w| ink.width(&w.text, small, ink.heavy(bold || w.style.bold, w.style.mark)) + if w.joined { 0. } else { small * ink.space() }).sum::<f32>();
     let mut widths = vec![0f32; columns];
     for (r, row) in rows.iter().enumerate() { for (c, cell) in row.iter().take(columns).enumerate() { widths[c] = widths[c].max(natural(ink, cell, header && r == 0).ceil() + 1.); } }
     let space = (room - gap * (columns - 1) as f32).max(columns as f32 * px * 2.);

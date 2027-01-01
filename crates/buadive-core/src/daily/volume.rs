@@ -31,9 +31,14 @@ static P: LazyLock<Vec<(Pattern, Level)>> = LazyLock::new(|| {
         make("(mets|met) [moi] (le son|le volume) (a fond|au maximum|au max)".into(), Level::To(100)), make("(mets|met) [moi] (le son|le volume) (au minimum|au plus bas)".into(), Level::To(5)), make("(mets|met) [moi] (le son|le volume) (a la moitie|a moitie|au milieu)".into(), Level::To(50)),
         make("(coupe|enleve|vire|eteins) [moi] (le son|le volume|le son du pc)".into(), Level::Mute), make("(mets|met) (le pc|tout|le son) en (sourdine|muet)".into(), Level::Mute), make("mets en sourdine".into(), Level::Mute),
         make("(remets|remet|reactive|rallume|retablis) [moi] (le son|le volume|du son)".into(), Level::Unmute),
-        make("(turn up|raise|increase) [the] (volume|sound)".into(), Level::By(10)), make("(volume up|louder|turn it up)".into(), Level::By(10)),
-        make("(turn down|lower|decrease) [the] (volume|sound)".into(), Level::By(-10)), make("(volume down|quieter|turn it down)".into(), Level::By(-10)),
-        make("mute [the] [sound|volume|pc|computer]".into(), Level::Mute), make("unmute [the] [sound|volume|pc|computer]".into(), Level::Unmute),
+        make("(turn up|raise|increase|crank up|bump up) [the|my] (volume|sound|music)".into(), Level::By(10)), make("[make it|make the music|a little|a bit|play it|much] louder".into(), Level::By(10)),
+        make("(turn down|lower|decrease|reduce|drop) [the|my] (volume|sound|music)".into(), Level::By(-10)), make("[make it|make the music|a little|a bit|play it|much] quieter".into(), Level::By(-10)),
+        make("(volume|turn it|turn the volume|turn the sound|turn the music) up [a lot]".into(), Level::By(10)), make("(volume|turn it|turn the volume|turn the sound|turn the music) down [a lot]".into(), Level::By(-10)),
+        make("(turn it|turn the volume|turn the sound|turn the music) up (a bit|a little|a little bit|slightly)".into(), Level::By(5)), make("(turn it|turn the volume|turn the sound|turn the music) down (a bit|a little|a little bit|slightly)".into(), Level::By(-5)),
+        make("(max|maximum|full) volume".into(), Level::To(100)), make("[turn|set|put] [the] (volume|sound) (to max|to the max|to maximum|all the way up)".into(), Level::To(100)), make("[turn|set|put] [the] (volume|sound) [to] (half|halfway)".into(), Level::To(50)),
+        make("(turn off|cut|kill) [the] (sound|volume|audio)".into(), Level::Mute), make("(turn|switch) the (sound|volume|audio) off".into(), Level::Mute),
+        make("(turn|switch|put) the (sound|volume|audio) back on".into(), Level::Unmute), make("(turn on|bring back) the (sound|volume|audio)".into(), Level::Unmute),
+        make("mute [the|my] [sound|volume|pc|computer]".into(), Level::Mute), make("unmute [the] [sound|volume|pc|computer]".into(), Level::Unmute),
     ]
 });
 
@@ -46,12 +51,13 @@ pub fn hear(raw: &str) -> Option<Volume> {
     // « ... de Spotify », « ... sur Discord » : l'appli, à la fin.
     let app = APPS.iter().find(|a| w.join(" ").ends_with(&format!(" {a}"))).map(|a| {
         w.truncate(w.len() - a.split(' ').count());
-        while matches!(w.last(), Some(&("de" | "sur" | "dans" | "d" | "of" | "on" | "in"))) { w.pop(); }
+        while matches!(w.last(), Some(&("for" | "s" | "de" | "sur" | "dans" | "d" | "of" | "on" | "in"))) { w.pop(); }
         a.to_string()
     });
+    if app.is_some() && let ["turn", way] | ["turn", "the" | "it", way] = w[..] && matches!(way, "up" | "down") { return Some(Volume { level: Level::By(if way == "up" { 15 } else { -15 }), app }); }
     // « Baisse Spotify » : le nom seul après le verbe. « Coupe Spotify » veut dire pause.
     if app.is_some() && let [verb] = w[..] {
-        let level = match verb { "baisse" | "diminue" => Level::By(-15), "monte" | "augmente" | "remonte" => Level::By(15), "mute" => Level::Mute, "unmute" => Level::Unmute, _ => return None };
+        let level = match verb { "baisse" | "diminue" | "lower" => Level::By(-15), "monte" | "augmente" | "remonte" | "raise" => Level::By(15), "mute" => Level::Mute, "unmute" => Level::Unmute, _ => return None };
         return Some(Volume { level, app });
     }
     if let Some(n) = to(&w) { return Some(Volume { level: Level::To(n), app }); }

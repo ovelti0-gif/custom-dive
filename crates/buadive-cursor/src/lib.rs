@@ -29,19 +29,25 @@ pub mod panel;
 #[cfg(unix)]
 mod placement;
 pub mod screenshot;
+pub mod sentinel;
 pub mod som;
 pub mod typing;
 pub mod typography;
 
 pub use annotate::{clear_screen_annotations, show_screen_annotations, AnnotationItem};
-pub use answer::set_answer_style;
+pub use answer::{hide_tries, set_answer_style, show_tries};
+#[cfg(windows)]
+pub use answer::forget_place;
+/// Ailleurs, la réponse suit déjà le pointeur.
+#[cfg(not(windows))]
+pub fn forget_place() {}
 pub use apps::{AppCatalog, FileEntry, InstalledApp};
 #[cfg(unix)]
 pub use caption::{clear_caption, reading_time, show_caption, stream_caption};
 #[cfg(windows)]
 pub use answer::{clear_caption, reading_time, show_caption, stream_caption};
 pub use clipboard::{
-    clipboard_image, clipboard_read, clipboard_write_files, clipboard_write_image_file, clipboard_write_image_rgba,
+    clipboard_image, clipboard_read, copied_text, clipboard_write_files, clipboard_write_image_file, clipboard_write_image_rgba,
     clipboard_write_text, ClipboardContent,
 };
 pub use cv_watch::{

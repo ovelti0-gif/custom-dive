@@ -18,7 +18,7 @@ pub use helper::{
 };
 pub use types::truncate_str;
 pub use types::{
-    verify_live_target, BrowserTab, Rect, TargetVerification, UiAction, UiLayer, UiNode,
+    verify_live_target, BrowserTab, Glance, Rect, TargetVerification, UiAction, UiLayer, UiNode,
     UiSnapshot, WindowInfo,
 };
 pub use watcher::{UiaChangeSignal, UiaEventWatcher};

@@ -32,16 +32,16 @@ pub async fn append(exec: &ToolExecutor, text: &str, hub: Option<SteeringHub>) -
         }
     };
     let h = window.hwnd;
-    let before = tokio::task::spawn_blocking(move || typing::read_classic(h)).await.ok().flatten();
+    let before = buadive_core::halt::blocking(move || typing::read_classic(h)).await.ok().flatten();
     if let Some(before) = before {
         // Un saut de ligne seulement s'il y a déjà quelque chose.
         let gap = if before.trim().is_empty() { "" } else if before.ends_with(['\r', '\n']) { "\n" } else { "\n\n" };
         let added = format!("{gap}{}", text.trim_end());
-        let (sent, after) = { let added = added.clone(); tokio::task::spawn_blocking(move || (typing::append_classic(h, &added), { std::thread::sleep(Duration::from_millis(40)); typing::read_classic(h) })).await? };
+        let (sent, after) = { let added = added.clone(); buadive_core::halt::blocking(move || (typing::append_classic(h, &added), { std::thread::sleep(Duration::from_millis(40)); typing::read_classic(h) })).await? };
         if sent && let Some(after) = after { return Ok(if typing::check(&before, &after, text) == Check::Ok { Sure::Yes } else { Sure::No }); }
     }
     buadive_cursor::focus_window_by_hwnd(h)?;
     tokio::time::sleep(Duration::from_millis(80)).await;
-    buadive_cursor::send_hotkey("ctrl+end")?;
+    buadive_cursor::send_hotkey(crate::executor::MOVE_TO_END)?;
     crate::write::write(&exec.uia, h, &window.process_name, &format!("\n{}", text.trim_end()), hub).await.map(|w| w.sure)
 }

@@ -1129,7 +1129,7 @@ pub mod bench {
         }
         fn tell(&mut self, part: f32, left: u64, finishing: bool) { self.told.push((self.ms, part, left, finishing)); }
     }
-    pub fn model(name: &str) -> String { std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../training/dessins").join(format!("{name}.svg"))).unwrap() }
+    pub fn model(name: &str) -> String { std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dessins").join(format!("{name}.svg"))).unwrap() }
     #[cfg(test)]
     pub fn save(path: &str, w: usize, px: &[Rgb]) {
         let mut p = resvg::tiny_skia::Pixmap::new(w as u32, (px.len() / w) as u32).unwrap();

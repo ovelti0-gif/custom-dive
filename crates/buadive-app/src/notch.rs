@@ -15,6 +15,8 @@ use tiny_skia::{
     Color, FillRule, FilterQuality, LineCap, LineJoin, Paint, PathBuilder, Pixmap, PixmapPaint,
     Stroke, Transform,
 };
+mod place;
+mod safety;
 #[cfg(windows)]
 #[path = "notch/windows.rs"]
 mod platform;
@@ -269,6 +271,10 @@ struct NotchWindowState {
     auto_muted: bool,
     /// Ouverture à la main, et ce qui avait été entendu avant.
     mic_opened: Option<(Instant, String)>,
+    watch: safety::Watch,
+    drag: Option<place::Drag>,
+    /// La place pendant qu'on la déplace.
+    moving: Option<buadive_core::place::Spot>,
     mute_wait: Option<Instant>,
     /// Depuis quand le micro est ouvert sans que personne ne parle.
     silence: Option<(Instant, String)>,
@@ -313,6 +319,7 @@ fn bua_logo_pixmap() -> &'static Pixmap {
 /// Spawns the native MacBook Pro–style Dynamic Notch overlay on a dedicated UI thread.
 /// Uses zero idle CPU/GPU when collapsed and idle.
 pub fn spawn_dynamic_notch(shared: Arc<NotchShared>) -> Result<()> {
+    safety::start(shared.hub.clone(), Arc::clone(&shared.config));
     *state_slot().lock() = Some(NotchWindowState {
         shared: Arc::clone(&shared),
         font_bold: inter(true),
@@ -334,6 +341,9 @@ pub fn spawn_dynamic_notch(shared: Arc<NotchShared>) -> Result<()> {
         mic_until: None,
         auto_muted: false,
         mic_opened: None,
+        watch: Default::default(),
+        drag: None,
+        moving: None,
         mute_wait: None,
         silence: None,
         last_tick: Instant::now(),
@@ -786,9 +796,10 @@ fn notch_button(hwnd: Window, phase: ButtonPhase, x: i32, y: i32) {
                 return;
             }
             let _ = buadive_cursor::emergency_release_all_inputs();
-            st.shared.hub.stop_everything();
+            st.shared.hub.stop_everything(buadive_core::halt::Why::Button);
             st.shared.voice.speech_guard().cancel_on_barge_in();
-            st.shared.voice.stop_listening();
+            // Une action arrêtée peut être questionnée : s'il écoutait avant elle, il écoute encore.
+            if live.running && (st.auto_muted || st.shared.voice.is_listening()) { st.shared.voice.start_listening(); } else { st.shared.voice.stop_listening(); }
             st.auto_muted = false;
             st.mic_until = None;
             st.shared.harness.lens.clear();
@@ -1004,13 +1015,21 @@ fn tick_notch_animation(hwnd: Window) {
         update_caption(st);
         let live = live_status(st);
         update_auto_mute(st, &voice, live.running);
+        // Micro coupé par nous (partie, travail en cours) : l'oreille reste ouverte aux seuls mots d'arrêt.
+        st.shared.voice.guard(live.running && st.auto_muted);
+        let ears = safety::Ears { listening: st.shared.voice.is_listening(), monitoring: voice.monitoring, muted_by_us: st.auto_muted, broken: voice.last_error.is_some() };
+        #[cfg(windows)]
+        platform::tray_listens(hwnd, st.shared.voice.is_listening());
+        if let safety::Do::Tell { broken } = st.watch.tick(st.shared.hub.busy(), ears, Instant::now()) {
+            buadive_cursor::show_caption(&safety::warning(broken), Duration::from_secs(7));
+        }
         if live.running
             && !buadive_cursor::is_synthetic_escape_active()
             && escape_down()
         {
             let _ = buadive_cursor::emergency_release_all_inputs();
             st.shared.harness.lens.clear();
-            st.shared.hub.stop_everything();
+            st.shared.hub.stop_everything(buadive_core::halt::Why::Keyboard);
         }
         let listening = st.shared.voice.is_listening();
         let active_provider = st.shared.config.read().provider.clone();
@@ -1088,7 +1107,7 @@ fn tick_notch_animation(hwnd: Window) {
         let reduced = false;
         let lift_target = {
             let cfg = st.shared.config.read();
-            if cfg.floating_notch || cfg.bottom_notch { 1. } else { 0. }
+            if cfg.floating_notch || cfg.bottom_notch || moved(st) { 1. } else { 0. }
         };
         let lift_settled = st.motion.lift.advance(lift_target, dt, reduced);
         let settled = st.motion.advance(st.expanded, compact, target_extra, dt, reduced);
@@ -1152,7 +1171,10 @@ fn render_and_present(hwnd: Window) {
     // because it is also what watches for Esc during a task.
     let (hidden, floating, bottom) = {
         let cfg = st.shared.config.read();
-        (cfg.hide_notch, cfg.floating_notch || cfg.bottom_notch, cfg.bottom_notch)
+        // Cachée, elle revient le temps de dire quelque chose qui ne s'affiche pas ailleurs.
+        let live = live_status(st);
+        let peek = is_compact_output_visible(&live.output_text, live.output_updated_at, st.dismissed_output_at) && live.output_updated_at.is_some_and(|t| t.elapsed() < Duration::from_secs(12));
+        (cfg.hide_notch && !peek, cfg.floating_notch || cfg.bottom_notch || moved(st), cfg.bottom_notch)
     };
     if hidden {
         st.press_origin = None;
@@ -1161,6 +1183,7 @@ fn render_and_present(hwnd: Window) {
         st.hovered_row = None;
         st.hovered_stop = false;
         st.hovered_hide = false;
+        buadive_core::app_command::set_hidden(true);
         drop(guard);
         hide(hwnd);
         return;
@@ -1241,7 +1264,12 @@ fn render_and_present(hwnd: Window) {
         st.font_reg,
         st.font_bold,
     ) {
-        present(hwnd, &frame, st.scale, st.motion.lift.value, bottom);
+        #[cfg(windows)]
+        let spot = platform::screen().and_then(|b| place::spot(st, b));
+        #[cfg(not(windows))]
+        let spot = None;
+        buadive_core::app_command::set_hidden(false);
+        present(hwnd, &frame, st.scale, st.motion.lift.value, bottom, spot);
     }
 }
 
@@ -1823,7 +1851,8 @@ fn paint_shell(motion: NotchMotion, scale: f32) -> Option<Pixmap> {
         + 3. * (motion.drawer.value / 40.).min(1.) * (1. - detail);
     let body = notch_path(w, h, radius * scale, motion.lift.value, t)?;
     let mut paint = Paint::default();
-    paint.set_color(Color::BLACK);
+    let hue = buadive_core::style::notch();
+    paint.set_color(Color::from_rgba8(hue.0, hue.1, hue.2, 255));
     paint.anti_alias = true;
     frame.fill_path(&body, &paint, FillRule::Winding, Transform::identity(), None);
 
@@ -2823,6 +2852,21 @@ pub fn preview(path: &str) -> Result<()> {
     Ok(())
 }
 
+/// L'écran où est l'encoche, tel qu'il est retenu dans les réglages.
+pub fn screen_key() -> String {
+    #[cfg(windows)]
+    let b = platform::shown_on();
+    #[cfg(not(windows))]
+    let b = (0, 0, 0, 0);
+    buadive_core::place::key(b)
+}
+/// Décollée du haut de l'écran : elle prend sa forme arrondie.
+fn moved(st: &NotchWindowState) -> bool {
+    #[cfg(windows)]
+    return platform::screen().is_some_and(|b| place::spot(st, b).is_some());
+    #[cfg(not(windows))]
+    { let _ = st; false }
+}
 /// Win32 uses physical pixels in a virtual desktop with a top-left origin.
 #[cfg(any(windows, test))]
 fn panel_origin(bounds: (i32, i32, i32, i32), width: i32, inset: i32) -> (i32, i32) {

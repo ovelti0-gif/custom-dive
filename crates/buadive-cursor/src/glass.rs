@@ -148,7 +148,7 @@ fn add(p: Pane) {
     }
     with(|s| s.windows.insert(hwnd.0 as isize, Window { id: p.id, url: p.url, web: None, glide: None, dragging: false }));
     unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
-    crate::desk::raise(hwnd.0 as isize);
+    crate::desk::lift(hwnd.0 as isize);
     if let Some(engine) = with(|s| s.engine.clone()).flatten() { fill(&engine, hwnd); }
 }
 
@@ -321,14 +321,14 @@ fn obey() {
         match cmd {
             Cmd::Add(p) => add(p),
             Cmd::Place(id, to, smooth) => if let Some(h) = of(id) {
-                crate::desk::raise(h.0 as isize);
+                crate::desk::lift(h.0 as isize);
                 if smooth {
                     with(|s| if let Some(w) = s.windows.get_mut(&(h.0 as isize)) { w.glide = Some((area(h), to, Instant::now())); });
                     if let Some(c) = with(|s| s.control) { unsafe { SetTimer(HWND(c as *mut _), 1, 10, None); } }
                 } else { unsafe { let _ = SetWindowPos(h, None, to.0, to.1, to.2, to.3, SWP_NOZORDER | SWP_NOACTIVATE); } }
             },
             Cmd::Close(id) => if let Some(h) = of(id) { close(h); },
-            Cmd::Raise => for h in with(|s| s.windows.keys().copied().collect::<Vec<_>>()).unwrap_or_default() { crate::desk::raise(h); },
+            Cmd::Raise => for h in with(|s| s.windows.keys().copied().collect::<Vec<_>>()).unwrap_or_default() { crate::desk::lift(h); },
             Cmd::CloseAll => {
                 for h in with(|s| s.windows.keys().copied().collect::<Vec<_>>()).unwrap_or_default() { close(HWND(h as *mut _)); }
                 with(|s| s.engine = None);

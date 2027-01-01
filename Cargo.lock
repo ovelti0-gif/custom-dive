@@ -226,7 +226,7 @@ dependencies = [
 
 [[package]]
 name = "buadive-agent"
-version = "5.0.0"
+version = "6.0.0"
 dependencies = [
  "anyhow",
  "buadive-core",
@@ -251,7 +251,7 @@ dependencies = [
 
 [[package]]
 name = "buadive-app"
-version = "5.0.0"
+version = "6.0.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -292,7 +292,7 @@ dependencies = [
 
 [[package]]
 name = "buadive-core"
-version = "5.0.0"
+version = "6.0.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -309,7 +309,7 @@ dependencies = [
 
 [[package]]
 name = "buadive-cursor"
-version = "5.0.0"
+version = "6.0.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -320,6 +320,7 @@ dependencies = [
  "dispatch2",
  "fontdue",
  "image",
+ "memmap2",
  "objc2",
  "objc2-app-kit",
  "objc2-application-services",
@@ -335,6 +336,7 @@ dependencies = [
  "tiny-skia",
  "tokio",
  "tracing",
+ "ttf-parser",
  "wayland-client",
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
@@ -344,7 +346,7 @@ dependencies = [
 
 [[package]]
 name = "buadive-providers"
-version = "5.0.0"
+version = "6.0.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -361,7 +363,7 @@ dependencies = [
 
 [[package]]
 name = "buadive-uia"
-version = "5.0.0"
+version = "6.0.0"
 dependencies = [
  "anyhow",
  "buadive-core",
@@ -384,7 +386,7 @@ dependencies = [
 
 [[package]]
 name = "buadive-voice"
-version = "5.0.0"
+version = "6.0.0"
 dependencies = [
  "anyhow",
  "block2",
@@ -1542,6 +1544,15 @@ name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
+
+[[package]]
+name = "memmap2"
+version = "0.9.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "minimal-lexical"

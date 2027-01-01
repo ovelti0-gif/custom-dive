@@ -61,7 +61,7 @@ impl CursorAnimator {
         ripple: bool,
     ) -> bool {
         if self.hub.is_cancelled() || is_escape_pressed() {
-            self.hub.stop_everything();
+            self.hub.stop_everything(buadive_core::halt::Why::Keyboard);
             return false;
         }
         let _ = self.tx.send(CursorCmd::GlideTo {
@@ -312,7 +312,7 @@ fn run_overlay_loop(
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
         if visible && is_escape_pressed() {
-            hub.stop_everything();
+            hub.stop_everything(buadive_core::halt::Why::Keyboard);
         }
         let now = Instant::now();
         if hub.is_cancelled() {
@@ -424,13 +424,14 @@ fn pointer_frame(pulse: f32, velocity: (f32, f32)) -> Option<Pixmap> {
         pose,
         None,
     );
+    let [tip, middle, tail] = buadive_core::style::cursor().map(|c| Color::from_rgba8(c.0, c.1, c.2, 255));
     paint.shader = tiny_skia::LinearGradient::new(
         tiny_skia::Point::from_xy(-4., 0.),
         tiny_skia::Point::from_xy(-8., 28.),
         vec![
-            tiny_skia::GradientStop::new(0., Color::from_rgba8(159, 202, 255, 255)),
-            tiny_skia::GradientStop::new(0.55, Color::from_rgba8(70, 132, 255, 255)),
-            tiny_skia::GradientStop::new(1., Color::from_rgba8(52, 91, 244, 255)),
+            tiny_skia::GradientStop::new(0., tip),
+            tiny_skia::GradientStop::new(0.55, middle),
+            tiny_skia::GradientStop::new(1., tail),
         ],
         tiny_skia::SpreadMode::Pad,
         Transform::identity(),

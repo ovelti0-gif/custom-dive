@@ -189,7 +189,7 @@ impl<W: World> Hand<W> {
         let clear = args["clear"] == true;
         self.real(&w, async |world| {
             world.click(&w, &node).await?;
-            if clear { world.keys(&w, "ctrl+a").await?; }
+            if clear { world.keys(&w, &crate::local::key("a")).await?; }
             let sure = world.write(&w, text).await?;
             ensure!(sure != Sure::No, "the text did not come out right, nothing was sent");
             if enter {
@@ -205,6 +205,9 @@ impl<W: World> Hand<W> {
 
     async fn step(&mut self, s: &Step) -> Result<String> {
         let a = &s.args;
+        crate::fence::check(&s.tool, a, None)?;
+        buadive_core::zones::app(&self.wanted)?;
+        if let Some(w) = &self.window { crate::fence::window(w)?; }
         let text = |k: &str| a[k].as_str().unwrap_or("").trim();
         match s.tool.as_str() {
             "click" | "toggle" | "select" | "expand" => self.press(a, &s.tool).await,
@@ -235,7 +238,7 @@ impl<W: World> Hand<W> {
                     Some(w) => {
                         let before = self.world.see(&w, 60).await?;
                         self.real(&w, async |world| {
-                            world.keys(&w, if a["new_tab"] == false { "ctrl+l" } else { "ctrl+t" }).await?;
+                            world.keys(&w, &crate::local::key(if a["new_tab"] == false { "l" } else { "t" })).await?;
                             tokio::time::sleep(Duration::from_millis(90)).await;
                             ensure!(world.write(&w, &url).await? != Sure::No, "the address did not come out right");
                             world.keys(&w, "enter").await
@@ -307,7 +310,7 @@ pub async fn run<W: World>(plan: Vec<Branch>, world: W, goal: &str, hub: Option<
         let end = ends[i].0.clone();
         let (world, queue, goal) = (world.clone(), queue.clone(), goal.to_string());
         order.push(b.name.clone());
-        jobs.spawn(async move {
+        jobs.spawn(buadive_core::halt::under(buadive_core::halt::order(), async move {
             let start = Instant::now();
             let mut notes: Vec<String> = Vec::new();
             let result = tokio::time::timeout(BRANCH_LIMIT, async {
@@ -325,7 +328,7 @@ pub async fn run<W: World>(plan: Vec<Branch>, world: W, goal: &str, hub: Option<
             let _ = end.send(Some(ok));
             if let Err(e) = result { notes.push(e.to_string()); }
             (i, Done { name: b.name, ok, note: notes.join(", then "), ms: start.elapsed().as_millis() as u64 })
-        });
+        }));
     }
     let mut out: Vec<Option<Done>> = order.iter().map(|_| None).collect();
     let epoch = hub.as_ref().map(|h| h.cancel_epoch());
@@ -427,7 +430,7 @@ impl Pc {
 
 impl World for Pc {
     async fn fork(&self) -> Result<Self> {
-        let uia = tokio::task::spawn_blocking(buadive_uia::UiaEngine::start).await??;
+        let uia = buadive_core::halt::blocking(buadive_uia::UiaEngine::start).await??;
         Ok(Self { uia, ..self.clone() })
     }
     async fn find(&self, window: &str) -> Option<WindowInfo> {
@@ -460,7 +463,7 @@ impl World for Pc {
     async fn browse(&self, url: &str) -> Result<()> { buadive_cursor::AppCatalog::open_url(url).map(|_| ()) }
     async fn front(&self, w: &WindowInfo) -> Result<()> {
         let h = w.hwnd;
-        tokio::task::spawn_blocking(move || buadive_cursor::focus_window_by_hwnd(h)).await??;
+        buadive_core::halt::blocking(move || buadive_cursor::focus_window_by_hwnd(h)).await??;
         for _ in 0..20 {
             if buadive_cursor::foreground_window_rect().is_some_and(|f| f.0 == h) { return Ok(()); }
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -473,7 +476,7 @@ impl World for Pc {
         ensure!(!live.rect.is_empty(), "'{}' has no place on screen", node.name);
         let (x, y) = live.center();
         let h = w.hwnd;
-        tokio::task::spawn_blocking(move || buadive_cursor::mouse_click(h, x, y, false, false)).await??;
+        buadive_core::halt::blocking(move || buadive_cursor::mouse_click(h, x, y, false, false)).await??;
         tokio::time::sleep(Duration::from_millis(30)).await;
         Ok(())
     }
@@ -481,12 +484,12 @@ impl World for Pc {
     async fn keys(&self, w: &WindowInfo, keys: &str) -> Result<()> {
         ensure!(buadive_cursor::foreground_window_rect().is_some_and(|f| f.0 == w.hwnd), "another window came to the front, no key was sent");
         let keys = keys.to_string();
-        tokio::task::spawn_blocking(move || buadive_cursor::send_hotkey(&keys)).await?
+        buadive_core::halt::blocking(move || buadive_cursor::send_hotkey(&keys)).await?
     }
     async fn wheel(&self, w: &WindowInfo, direction: &str, amount: i32) -> Result<()> {
         let r = self.see(w, 1).await?.window.rect;
         let (h, d) = (w.hwnd, direction.to_string());
-        tokio::task::spawn_blocking(move || buadive_cursor::mouse_scroll(h, r.center(), &d, amount)).await?
+        buadive_core::halt::blocking(move || buadive_cursor::mouse_scroll(h, r.center(), &d, amount)).await?
     }
     fn point(&self, branch: usize, at: (i32, i32)) {
         #[cfg(windows)]
@@ -501,10 +504,10 @@ pub async fn view(goal: &str, open: &[WindowInfo], excluded: impl Fn(&WindowInfo
     let list: Vec<WindowInfo> = mentioned(goal, open).into_iter().filter(|w| !excluded(w)).collect();
     let mut jobs = tokio::task::JoinSet::new();
     for (i, w) in list.into_iter().enumerate() {
-        jobs.spawn(async move {
-            let uia = tokio::task::spawn_blocking(buadive_uia::UiaEngine::start).await.ok()?.ok()?;
+        jobs.spawn(buadive_core::halt::under(buadive_core::halt::order(), async move {
+            let uia = buadive_core::halt::blocking(buadive_uia::UiaEngine::start).await.ok()?.ok()?;
             tokio::time::timeout(Duration::from_millis(1_200), uia.snapshot_window(w.hwnd, 160)).await.ok()?.ok().map(|s| (i, sketch(&s)))
-        });
+        }));
     }
     let mut out = Vec::new();
     while let Some(r) = jobs.join_next().await { out.extend(r.ok().flatten()); }

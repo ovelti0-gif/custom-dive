@@ -1,6 +1,6 @@
 //! Demandes du quotidien comprises sur place, sans Claude : routines, son, lenteurs, mode jeu, alertes.
 mod parse;
-mod pattern;
+pub(crate) mod pattern;
 pub mod phrases;
 pub mod routines;
 pub mod top;
@@ -9,6 +9,8 @@ pub mod talk;
 pub mod volume;
 pub mod learned;
 pub mod work;
+pub mod extras;
+pub mod watching;
 #[cfg(test)]
 mod tests;
 
@@ -64,12 +66,23 @@ fn known() -> (Vec<String>, Option<Waiting>) {
 }
 
 /// La demande, si elle est entièrement comprise ici.
-pub fn understand(text: &str) -> Option<Daily> {
-    let text = &*crate::speech::repaired(text);
+pub fn understand(raw: &str) -> Option<Daily> {
+    let text = &*crate::speech::repaired(raw);
+    // Arrêté : ce qu'il dit concerne d'abord ce qui est figé.
+    if crate::mission::stopped() && let Some(ask) = crate::mission::heard::hear(text) { return Some(Daily::Mission(ask)); }
+    // Pendant une dictée, tout est du texte, sauf ce qui la finit.
+    if extras::dictating() { return extras::hear(raw).map(Daily::Extra); }
+    if let Some(said) = crate::style::heard::hear(text) { return Some(Daily::Style(said)); }
+    if let Some(said) = crate::trust::hear(text) { return Some(Daily::Trust(said)); }
+    if let Some(said) = crate::replies::heard::hear(text) { return Some(Daily::Replies(said)); }
+    if let Some(ask) = crate::zones::heard::hear(text) { return Some(Daily::Zone(ask)); }
+    if let Some(ask) = crate::mission::heard::about_the_past(text) { return Some(Daily::Mission(ask)); }
     // Pendant qu'il dicte sa liste, tout ce qu'il dit la concerne : rien ne s'exécute.
     if let Some(order) = top::hear(text) { return Some(Daily::Top(order)); }
     if let Some(order) = learned::hear(text) { return Some(Daily::Learned(order)); }
     let (names, waiting) = known();
+    if waiting.is_none() && let Some(order) = watching::hear(text) { return Some(Daily::Watching(order)); }
+    if waiting.is_none() && let Some(e) = extras::hear(text) { return Some(Daily::Extra(e)); }
     if waiting.is_none() && let Some(order) = work::hear(text) { return Some(Daily::Work(order)); }
     if waiting.is_none() && let Some(v) = volume::hear(text) { return Some(Daily::Volume(v)); }
     if waiting.is_none() && let Some(f) = facts::hear(text) { return Some(Daily::Fact(f)); }
@@ -86,18 +99,18 @@ pub fn is_whole(text: &str) -> bool {
         Some(Daily::Sound | Daily::Title | Daily::Slow | Daily::Usage | Daily::Downloads | Daily::Untile | Daily::MediaOf(..)) => true,
         Some(Daily::Media(m)) => m != Move::Pause || text.split_whitespace().count() > 3,
         Some(Daily::Volume(v)) => text.split_whitespace().count() > 2 && (v.app.is_some() || !matches!(v.level, volume::Level::Mute | volume::Level::Unmute)),
-        _ => crate::french::stands_alone(text),
+        _ => crate::french::stands_alone(text) || crate::english::stands_alone(text),
     }
 }
 
 /// La phrase en cours peut encore devenir une demande d'ici : ne rien lancer avant la fin.
 pub fn may_become(text: &str) -> bool {
     let (names, waiting) = known();
-    waiting.is_some() || top::recording() || starts(text, &names)
+    waiting.is_some() || top::recording() || extras::dictating() || starts(text, &names)
 }
 
 /// Sky vient de poser une question.
-pub fn is_waiting() -> bool { known().1.is_some() || top::recording() }
+pub fn is_waiting() -> bool { known().1.is_some() || top::recording() || extras::dictating() }
 
 /// Ce que Sky vient de faire seule, pour que Claude comprenne la suite de la conversation.
 pub fn remember(said: &str, answer: &str) {

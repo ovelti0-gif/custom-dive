@@ -13,7 +13,7 @@ pub async fn run(listener: TcpListener, board: Arc<Board>) {
     loop {
         tokio::select! {
             got = listener.accept() => match got {
-                Ok((stream, _)) => { tokio::spawn(answer(stream, board.clone())); }
+                Ok((stream, _)) => { buadive_core::halt::spawn(answer(stream, board.clone())); }
                 Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
             },
             _ = end.tick() => {

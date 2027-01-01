@@ -20,7 +20,7 @@ impl Stage {
     fn place(&self, i: usize, to: Area) {
         match &self.host {
             Host::Glass(g) => g.place(i, to, true),
-            Host::Edge => if let Some(h) = edge_window(&self.board.title(i)) { std::thread::spawn(move || desk::place(h, to)); },
+            Host::Edge => if let Some(h) = edge_window(&self.board.title(i)) { buadive_core::halt::thread(move || desk::place(h, to)); },
         }
     }
 }
@@ -48,7 +48,7 @@ pub async fn show(board: &Arc<Board>, work: Area, spots: Vec<(usize, Area)>) -> 
     *STAGE.lock() = None;
     with_edge(board, work, &spots)?;
     if alive(board, before + spots.len(), &AtomicBool::new(false)).await {
-        for (i, a) in &spots { if let Some(h) = edge_window(&board.title(*i)) { let a = *a; let _ = tokio::task::spawn_blocking(move || desk::place(h, a)).await; } }
+        for (i, a) in &spots { if let Some(h) = edge_window(&board.title(*i)) { let a = *a; let _ = buadive_core::halt::blocking(move || desk::place(h, a)).await; } }
         return Ok(());
     }
     clear();
@@ -71,7 +71,7 @@ fn with_glass(board: &Arc<Board>, work: Area, spots: &[(usize, Area)]) -> Result
     let (flag, weak) = (failed.clone(), Arc::downgrade(board));
     let g = glass::Glass::open(panes, url, move |e| match e {
         // Le lien vient d'une page web : mêmes règles qu'à l'affichage.
-        glass::Event::Link(raw) => if let Some((url, _)) = super::clean::link(&raw) { let _ = AppCatalog::open_url(&url); },
+        glass::Event::Link(raw) => if let Some((url, _)) = super::clean::link(&raw) { let _ = buadive_core::halt::by_hand(|| AppCatalog::open_url(&url)); },
         glass::Event::Moved(i, a) => dropped(i, a),
         glass::Event::Closed(i) => if let Some(b) = weak.upgrade() { b.shut(i); },
         glass::Event::Failed(why) => {
@@ -88,6 +88,7 @@ fn with_edge(board: &Arc<Board>, work: Area, spots: &[(usize, Area)]) -> Result<
         .find(|p| p.exists()).context(say("Edge est introuvable", "Edge was not found"))?;
     let data = buadive_core::paths::local_data_root().unwrap_or_else(std::env::temp_dir).join(r"BUADive-Computer\panneaux\edge");
     for (i, (x, y, w, h)) in spots {
+        buadive_core::halt::check("ouvrir")?;
         std::process::Command::new(&exe).arg(format!("--app={}?p={i}", board.url())).arg(format!("--user-data-dir={}", data.display()))
             .args([format!("--window-position={x},{y}"), format!("--window-size={w},{h}")])
             .args(["--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--disable-sync"]).spawn()?;

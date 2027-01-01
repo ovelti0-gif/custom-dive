@@ -204,7 +204,7 @@ fn secret_areas() -> Vec<buadive_core::privacy::Area> {
     let mut out = Vec::new();
     for w in crate::desk::windows().into_iter().filter(|w| !w.minimized) {
         let frame = window_rect(w.hwnd).map_or([w.area.0, w.area.1, w.area.0 + w.area.2, w.area.1 + w.area.3], |(x, y, ww, h)| [x, y, x + ww, y + h]);
-        let hidden = if privacy::is_keeper(&w.exe, &w.title) { vec![frame] } else { privacy::fields(w.hwnd, frame) };
+        let hidden = if privacy::never_seen(&w.exe, &w.title) { vec![frame] } else { privacy::fields(w.hwnd, frame) };
         for h in hidden { out.extend(privacy::visible(h, &above)); }
         above.push(frame);
     }

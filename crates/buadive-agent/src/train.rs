@@ -297,7 +297,7 @@ impl Pc {
             ensure!(begun || t.elapsed() < Duration::from_secs(8), "the request did not start");
             if t.elapsed() > left.time.min(Duration::from_secs(120)) || self.tokens().saturating_sub(tokens) > left.tokens {
                 // Fin du temps ou du budget : l'exercice s'arrête, ce n'est pas l'utilisateur qui l'a demandé.
-                hub.request_cancel();
+                hub.cancel_run(false);
                 for _ in 0..60 { if !self.harness.status().running { break; } tokio::time::sleep(Duration::from_millis(50)).await; }
                 bail!("time or budget reached");
             }
@@ -351,7 +351,7 @@ pub async fn start(harness: crate::harness::AgentHarness, cfg: buadive_core::App
     let mut pc = Pc { harness, cfg, start: std::time::Instant::now(), epoch: hub.cancel_epoch(), heard: heard.clone(), mine: mine.clone() };
     // S'il parle ou écrit, il reprend la main.
     let mut events = hub.subscribe();
-    let ear = tokio::spawn(async move {
+    let ear = buadive_core::halt::spawn(async move {
         loop {
             match events.recv().await {
                 Ok(e) if e.is_user_intent() && e.text_changed && !e.text.trim().is_empty() && e.text != *mine.lock() => { heard.store(true, SeqCst); return; }

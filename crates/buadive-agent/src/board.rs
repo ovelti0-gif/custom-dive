@@ -226,7 +226,7 @@ pub fn windowed() -> bool { false }
 /// Quand toutes les cases sont prêtes, l'essentiel s'affiche dans la bulle de Sky.
 fn sum_up(board: Arc<Board>, launch: Launch, hub: Option<SteeringHub>) {
     let (turns, epoch) = (board.inner.lock().turns, hub.as_ref().map(|h| h.cancel_epoch()));
-    tokio::spawn(async move {
+    buadive_core::halt::spawn(async move {
         let same = || { let s = board.inner.lock(); !s.closed && s.turns == turns && hub.as_ref().map(|h| h.cancel_epoch()) == epoch };
         while same() && board.working() { tokio::time::sleep(Duration::from_millis(150)).await; }
         let found: usize = board.inner.lock().panels.iter().filter(|p| !p.gone).map(|p| p.items.len()).sum();
@@ -259,7 +259,7 @@ impl Board {
             tx,
             clients: AtomicUsize::new(0),
         });
-        tokio::spawn(server::run(listener, board.clone()));
+        buadive_core::halt::spawn(server::run(listener, board.clone()));
         Ok(board)
     }
 
@@ -312,14 +312,14 @@ impl Board {
         let job = worker::Job { panel: i, turn, prompt: worker::prompt(&topic, p, more.as_deref()) };
         let (board, launch) = (self.clone(), launch.clone());
         s.tasks.retain(|t| !t.is_finished());
-        s.tasks.push(tokio::spawn(async move { worker::run(board, job, launch).await }).abort_handle());
+        s.tasks.push(buadive_core::halt::spawn(async move { worker::run(board, job, launch).await }).abort_handle());
     }
 
     /// Échap, « stop » ou page fermée : tous les chercheurs s'arrêtent.
     fn watch(self: &Arc<Self>, hub: Option<SteeringHub>) {
         let weak = Arc::downgrade(self);
         let (epoch, turns) = (hub.as_ref().map(|h| h.cancel_epoch()), self.inner.lock().turns);
-        let task = tokio::spawn(async move {
+        let task = buadive_core::halt::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_millis(40)).await;
                 let Some(board) = weak.upgrade() else { return };
@@ -529,7 +529,7 @@ impl Board {
     pub fn deliver(self: &Arc<Self>, exec: crate::executor::ToolExecutor, hub: Option<SteeringHub>) {
         let board = self.clone();
         let (turns, epoch) = (board.inner.lock().turns, hub.as_ref().map(|h| h.cancel_epoch()));
-        tokio::spawn(async move {
+        buadive_core::halt::spawn(async move {
             let topic = board.inner.lock().topic.clone();
             let mut written: Vec<usize> = Vec::new();
             let mut sure = crate::note::append(&exec, &format!("{topic}\n"), hub.clone()).await.is_ok_and(|s| s != crate::write::Sure::No);

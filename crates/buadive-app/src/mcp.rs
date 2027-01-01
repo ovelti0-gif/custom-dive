@@ -7,6 +7,7 @@
 //! enforcing `excluded_apps`, `stale_target` re-verification, `confirm_dialog_enabled`,
 //! and emergency cancellation on every call!
 
+use buadive_core::halt;
 use buadive_core::brand::NAME;
 use anyhow::{Context, Result};
 use buadive_agent::ToolExecutor;
@@ -138,8 +139,23 @@ async fn dispatch_tool_call(
     name: &str,
     args: &Value,
 ) -> Value {
+    // Chaque appel est une demande à part ; « stop » dit à l'application le coupe aussi.
+    halt::obey_other_programs();
+    let Ok(order) = halt::open(halt::stops()) else { return tool_text_result("Stopped by the user.", true) };
+    halt::under(order, run_tool(executor, hub, lens, cfg, name, args)).await
+}
+
+async fn run_tool(
+    executor: &ToolExecutor,
+    hub: &SteeringHub,
+    lens: &DiveLensStore,
+    cfg: &AppConfig,
+    name: &str,
+    args: &Value,
+) -> Value {
     match name {
         "desktop_stop" => {
+            halt::stop(halt::Why::Button);
             hub.request_cancel();
             let (keys, buttons) = emergency_release_all_inputs();
             tool_text_result(
@@ -216,11 +232,8 @@ async fn dispatch_tool_call(
                     );
                 }
             }
-            let approval = if cfg.confirm_dialog_enabled {
-                executor.approval_label(tool, &tool_args, snap.as_ref())
-            } else {
-                None
-            };
+            // Un autre programme n'a jamais plus de droits que l'assistant lui-même.
+            let approval = executor.approval_label(tool, &tool_args, snap.as_ref()).filter(|l| cfg.confirm_dialog_enabled || buadive_core::trust::is_final(l));
             if let Some(label) = approval {
                 let req = crate::confirm::ConfirmRequest {
                     action: format!("MCP · {tool} \"{label}\""),

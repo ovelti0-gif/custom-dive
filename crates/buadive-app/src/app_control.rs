@@ -45,6 +45,17 @@ pub fn spawn(
                         tracing::warn!("Could not save the notch setting: {e:#}");
                     }
                 }
+                AppCommand::PlaceNotch(corner) => {
+                    let saved = {
+                        let mut config = config.write();
+                        // Montrée : la déplacer sans la voir n'aurait pas de sens.
+                        config.hide_notch = false;
+                        let screen = crate::notch::screen_key();
+                        match corner.spot() { Some(s) => { config.notch_spots.insert(screen, s); } None => { config.notch_spots.remove(&screen); } }
+                        config.clone()
+                    };
+                    if let Err(e) = saved.save() { tracing::warn!("Could not save the notch place: {e:#}"); }
+                }
                 AppCommand::OpenWindow => open_window.store(true, Ordering::SeqCst),
                 AppCommand::Models(order) => {
                     let (reply, saved) = { let mut config = config.write(); let found = buadive_providers::discovery::found_models(&config.provider); (set_models(&mut config, order, &found), config.clone()) };

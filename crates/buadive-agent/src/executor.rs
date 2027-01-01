@@ -256,7 +256,7 @@ fn opening_a_browser_on_an_address_reuses_the_tab() {
 fn interrupted(hub: Option<&SteeringHub>, game: isize) -> bool {
     if hub.is_some_and(|h| h.is_cancelled()) { return true; }
     let stop = buadive_cursor::escape_pressed() || foreground_window_rect().is_some_and(|w| w.0 != game);
-    if stop && let Some(h) = hub { h.request_cancel(); }
+    if stop && let Some(h) = hub { h.cancel(buadive_core::halt::Why::Keyboard); }
     stop
 }
 
@@ -277,6 +277,7 @@ fn app_control(args: &Value, hub: Option<&SteeringHub>) -> Result<&'static str> 
         AppCommand::HideOutput => "Dismissed the current reply.",
         AppCommand::StopSpeaking => "Stopped reading aloud.",
         AppCommand::ShowNotch => "The notch is visible.",
+        AppCommand::PlaceNotch(_) => "The notch moved.",
         AppCommand::OpenWindow => concat!("Opened the ", buadive_core::product!(), " window."),
         AppCommand::Models(_) => "The models of auto mode changed.",
     })
@@ -329,7 +330,23 @@ impl ToolExecutor {
         ).await
     }
 
+    /// Le seul passage vers les outils : noté dans le journal avant, puis après. Coupé par un arrêt, il reste « en cours ».
     pub(crate) async fn execute_batch_step(
+        &self, tool: &str, args: &Value, last_snap: Option<&UiSnapshot>, cfg: &AppConfig,
+        observe_after: bool, cancel_hub: Option<SteeringHub>,
+        #[cfg(target_os = "linux")] frame_follows_keys: bool,
+    ) -> Result<ExecutedAction> {
+        let noted = cancel_hub.as_ref().is_some_and(SteeringHub::commands);
+        if noted { buadive_core::mission::doing(&crate::jobs::doing(tool, args), crate::halting::kind_of(tool, args), &crate::halting::place_of(last_snap), crate::halting::file_of(tool, args)); }
+        crate::fence::check(tool, args, last_snap)?;
+        if noted { crate::permit::guard(tool, args, self.approval_label(tool, args, last_snap), last_snap, cfg)?; }
+        let done = self.execute_step(tool, args, last_snap, cfg, observe_after, cancel_hub, #[cfg(target_os = "linux")] frame_follows_keys).await;
+        if noted && buadive_core::halt::valid() { buadive_core::mission::did(done.as_ref().is_ok_and(|d| !d.aborted_by_user)); }
+        done
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn execute_step(
         &self, tool: &str, args: &Value, last_snap: Option<&UiSnapshot>, cfg: &AppConfig,
         observe_after: bool, cancel_hub: Option<SteeringHub>,
         #[cfg(target_os = "linux")] frame_follows_keys: bool,
@@ -1991,7 +2008,7 @@ impl ToolExecutor {
                 if window != 0 && hwnd != window { return Err(anyhow!("The game is not in front any more (the user switched window). Do not retry unless they ask.")); }
                 // Oublie un Échap d'avant la partie.
                 let _ = buadive_cursor::escape_pressed();
-                output = tokio::task::spawn_blocking(move || -> Result<String> {
+                output = buadive_core::halt::blocking(move || -> Result<String> {
                     let mut screen = crate::fast_eye::Screen {
                         fine: mode == "rules",
                         window: hwnd,
@@ -2075,7 +2092,7 @@ impl ToolExecutor {
                     let (apps, h) = (self.apps.clone(), hub.clone());
                     let locked = taken.contains(&true) || board.is_some();
                     let epoch = h.as_ref().map(|h| h.cancel_epoch());
-                    let tiling = tokio::task::spawn_blocking(move || if puts.is_empty() { vec![] } else {
+                    let tiling = buadive_core::halt::blocking(move || if puts.is_empty() { vec![] } else {
                         crate::tiles::arrange(puts, &apps, work, locked, &|| h.as_ref().map(|h| h.cancel_epoch()) != epoch)
                     });
                     if let Some(b) = &board {
@@ -2103,6 +2120,22 @@ impl ToolExecutor {
             "ask_ai" => {
                 summary = "Another AI".into();
                 output = Box::pin(crate::colleague::ask(args, self, cfg, cancel_hub.clone())).await?;
+            }
+            "style" => {
+                summary = "Look".into();
+                output = crate::look::tool(args, cfg.answer_style)?;
+            }
+            "reply_for_me" => {
+                summary = "Reply".into();
+                output = crate::as_him::send(args, last_snap, self, cfg).await?;
+            }
+            // L'IA peut ajouter un interdit que l'utilisateur vient de dire. Jamais en retirer un.
+            "off_limits" => {
+                let what = args["what"].as_str().unwrap_or("").trim().to_string();
+                ensure!(!what.is_empty() && what.chars().count() < 120, "off_limits needs what: the folder or app the user named");
+                buadive_core::zones::change(|z| if args["kind"] == "app" { z.applis.push(what.clone()) } else { z.dossiers.push(what.clone()) })?;
+                summary = "Off limits".into();
+                output = format!("Saved. \"{what}\" is now off limits for good.");
             }
             "site_rule" => {
                 let get = |k: &str| args[k].as_str().map(str::trim).filter(|s| !s.is_empty());
@@ -2230,7 +2263,7 @@ impl ToolExecutor {
                     let quick = Instant::now();
                     let ticket = Arc::new(crate::jobs::start(crate::jobs::Kind::Draw, &format!("{} : {}", buadive_core::persona::say("dessin", "drawing"), short_label(&name, 24))));
                     let (hand, told) = (ticket.hand(), ticket.clone());
-                    let drawn = tokio::task::spawn_blocking(move || -> Result<_> {
+                    let drawn = buadive_core::halt::blocking(move || -> Result<_> {
                         // Si l'utilisateur change d'avis en plein dessin, l'ancien s'arrête avant que le nouveau commence.
                         let turn = crate::one_drawing::Turn::take();
                         let _quiet = buadive_cursor::GameScope::enter();
@@ -2315,7 +2348,7 @@ impl ToolExecutor {
                 } else {
                     let width = args.get("width").and_then(|v| v.as_u64()).unwrap_or(1_600) as u32;
                     let paste = args.get("paste").and_then(|v| v.as_bool()).unwrap_or(false);
-                    let (path, w, h, rgba) = tokio::task::spawn_blocking(move || -> Result<_> {
+                    let (path, w, h, rgba) = buadive_core::halt::blocking(move || -> Result<_> {
                         let (w, h, rgba) = crate::svg::render(&svg, width)?;
                         let path = crate::svg::keep(&name, (w, h, &rgba));
                         Ok((path, w, h, rgba))
@@ -2816,7 +2849,7 @@ impl ToolExecutor {
                 summary = format!("Waiting, {} s", ms / 1_000);
                 let hub = cancel_hub.clone();
                 let front = foreground_window_rect().map(|w| w.0);
-                let seen = tokio::task::spawn_blocking(move || crate::watch::areas(&areas, ms, &|| {
+                let seen = buadive_core::halt::blocking(move || crate::watch::areas(&areas, ms, &|| {
                     hub.as_ref().is_some_and(|h| h.is_cancelled()) || (front.is_some() && !buadive_cursor::window_exists(front.unwrap_or(0)))
                 })).await?;
                 output = seen;
@@ -2862,7 +2895,7 @@ impl ToolExecutor {
                     let mut sleep_ms = ms.min(2500);
                     if args["until_calm"] == true && sleep_ms > 300 {
                         let hub = cancel_hub.clone();
-                        sleep_ms = tokio::task::spawn_blocking(move || crate::settle::wait_calm(sleep_ms, &|| hub.as_ref().is_some_and(|h| h.is_cancelled()))).await.unwrap_or(sleep_ms);
+                        sleep_ms = buadive_core::halt::blocking(move || crate::settle::wait_calm(sleep_ms, &|| hub.as_ref().is_some_and(|h| h.is_cancelled()))).await.unwrap_or(sleep_ms);
                         check_cancel()?;
                     } else if let Some(ref hub) = cancel_hub {
                         tokio::select! {
@@ -3196,7 +3229,7 @@ impl ToolExecutor {
                     _ => (75, 135, 18),
                 };
                 let hub_for_cv = cancel_hub.clone();
-                tokio::task::spawn_blocking(move || {
+                buadive_core::halt::blocking(move || {
                     if let Some(hub) = hub_for_cv {
                         wait_for_visual_transition_cancellable(
                             &base,
@@ -3940,7 +3973,7 @@ fn site_tab_title_aliases(key: &str) -> &'static [&'static str] {
 
 const PASTE: &str = if cfg!(target_os = "macos") { "cmd+v" } else { "ctrl+v" };
 const SELECT_ALL: &str = if cfg!(target_os = "macos") { "cmd+a" } else { "ctrl+a" };
-const MOVE_TO_END: &str = if cfg!(target_os = "macos") { "cmd+down" } else { "ctrl+end" };
+pub(crate) const MOVE_TO_END: &str = if cfg!(target_os = "macos") { "cmd+down" } else { "ctrl+end" };
 
 /// Preserves an already-focused field's caret when appending (`clear == false`) so
 /// multi-line editors (T3 Code, WhatsApp, Slack, Docs) never get center-clicked mid-paragraph.
@@ -5921,7 +5954,7 @@ async fn ground_visual_foveated(
     desc: &str,
     hint_rect: Option<(i32, i32, i32, i32)>,
 ) -> Option<((i32, i32), u64, bool)> {
-    let shot = tokio::task::spawn_blocking(|| {
+    let shot = buadive_core::halt::blocking(|| {
         capture_screenshot(ScreenResolution::P480, ScreenshotScope::Window, &[])
     })
     .await
@@ -5963,7 +5996,7 @@ async fn ground_visual_foveated(
             width: crop_rect.2 - crop_rect.0,
             height: crop_rect.3 - crop_rect.1,
         };
-        if let Ok(Ok(zoom_shot)) = tokio::task::spawn_blocking(move || {
+        if let Ok(Ok(zoom_shot)) = buadive_core::halt::blocking(move || {
             capture_screenshot(ScreenResolution::P480, scope, &[])
         })
         .await

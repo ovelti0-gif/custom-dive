@@ -189,3 +189,20 @@ fn the_sentences_suggested_in_english_work() {
     }
     assert!(format!("{:?}", super::parse("restore mode work", &["work".to_string()], None)).contains("Restore"));
 }
+
+#[test]
+fn english_requests_are_understood_like_french_ones() {
+    let known = vec!["work".to_string(), "travail".to_string()];
+    let p = |t: &str| parse(t, &known, None);
+    let app = |n: &str, place| Said { name: n.into(), close: false, place };
+    assert_eq!(p("Start my work mode"), Some(Daily::Launch { name: "work".into(), without: vec![], plus: vec![], today: false }));
+    assert_eq!(p("Work mode"), p("Turn on work mode please"));
+    assert_eq!(p("Delete the work routine"), Some(Daily::Delete { name: "work".into() }));
+    assert_eq!(p("Create a chill mode with Spotify and Discord"), Some(Daily::Define { name: "chill".into(), items: vec![app("Spotify", None), app("Discord", None)], more: false, today: false }));
+    assert_eq!(p("Put Chrome on the left and Spotify on the right"), Some(Daily::Tile { count: None, items: vec![app("Chrome", Some("gauche")), app("Spotify", Some("droite"))] }));
+    assert_eq!(p("Split the screen in three"), Some(Daily::Tile { count: Some(3), items: vec![] }));
+    // Réglages de Windows, phrases ordinaires, suites plus riches : jamais une routine.
+    for t in ["Turn on dark mode", "Turn on airplane mode", "Work mode is great", "Start the car mode", "Create a work mode and tell Paul about it", "Put a cat on the left", "Put it on the right"] {
+        assert!(!matches!(p(t), Some(Daily::Launch { .. } | Daily::Define { .. } | Daily::Tile { .. })), "{t}: {:?}", p(t));
+    }
+}

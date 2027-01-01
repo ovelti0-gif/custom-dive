@@ -192,7 +192,7 @@ pub(super) fn hide(_: Window) {
         p.set_visible(false)
     }
 }
-pub(super) fn present(_: Window, frame: &Pixmap, scale: f32, lift: f32, bottom: bool) {
+pub(super) fn present(_: Window, frame: &Pixmap, scale: f32, lift: f32, bottom: bool, _spot: Option<buadive_core::place::Spot>) {
     if let Some(p) = PANEL.get() {
         let gap = (FLOATING_GAP * scale * lift).round() as i32;
         // Horizontal placement is always centered. The first field selects the edge.

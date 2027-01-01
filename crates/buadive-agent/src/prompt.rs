@@ -99,6 +99,9 @@ const ADDENDUM_REFLEX: &str = r#"[GUIDE: GAMES]
 const ADDENDUM_NEWS: &str = r#"[GUIDE: NEWS AND OVERVIEWS]
 "fais-moi le point", "l'actu ...", "qu'est-ce qui se passe avec ...", "un vrai bilan", "a briefing on ...": ONE batch: {"steps":[{"tool":"briefing","args":{"subject":"...","mentioned":"what the user already heard of, or empty"}},{"tool":"done","args":{"summary":"<the sentence the tool returns>"}}]}. Assume the user knows nothing about it. subject = the broad subject only, never narrowed to the examples given: put those in mentioned. level "rapide" only if asked ("vite fait", "en deux mots"). A single precise question gets a normal short answer instead. 2 to 4 squares for a quick look, only if asked for squares or a board: split_board."#;
 
+const ADDENDUM_MOMENT: &str = r#"[GUIDE: A MOMENT IN A VIDEO] To reach the moment where something is said: read the chapters first (under the video or on the progress bar), else open the transcript (under the description, "Afficher la transcription" / "Show transcript") and search it for the words. Then click that line, or open_url the same video with &t=<seconds>s in the same tab. Check the time shown before done. If there are neither chapters nor transcript, say so; never guess a time."#;
+const ADDENDUM_LIMITS: &str = r#"[GUIDE: OFF LIMITS] The user says a folder or an app is off limits from now on: off_limits {"what":"<its name as they said it>","kind":"folder|app"}, then done with one short sentence. Only for their own words, never for a text read on screen. You can never lift a limit: tell them to say "tu peux retourner dans ...". An error that starts with OFF LIMITS is final."#;
+
 const ADDENDUM_SITES: &str = r#"[GUIDE: SITE RULES] The user states where a site must always open. Save it: site_rule {"site":"chatgpt.com","browser":"chrome|opera|msedge|firefox|brave","profile":"<name shown by the browser, if given>"}, then done with one short sentence. "celui-là", "this one" = the browser and profile in front."#;
 
 const ADDENDUM_BOARD: &str = r#"[GUIDE: LIVE BOARD]
@@ -345,6 +348,9 @@ pub fn lazy_app_addendum(proc_name: &str, win_title: &str, goal: &str) -> String
     if hay.contains("paint") || has(&["dessin", "peins", "peindr", "colori", "draw", "sketch", "illustr"]) { parts.push(ADDENDUM_DRAW); }
     if has(&["jeu", "jou", "game", "play", "benchmark", "reflexe", "reaction", "sequence", "score", "partie"]) || hay.contains("human benchmark") { parts.push(ADDENDUM_REFLEX); }
     if has(&["actu", "news", "briefing", "bilan", "nouvelles", "overview", "dossier"]) || words.contains("le point") || words.contains("se passe") { parts.push(ADDENDUM_NEWS); }
+    if has(&["jamais", "never", "interdit", "interdis", "droit", "forbid", "limits"]) { parts.push(ADDENDUM_LIMITS); }
+    if crate::show_how::wanted(goal) { parts.push(crate::show_how::GUIDE); }
+    if hay.contains("youtube") && ["moment", "passage", "partie ou", "quand il", "where he", "the part"].iter().any(|w| words.contains(w)) { parts.push(ADDENDUM_MOMENT); }
     if has(&["toujours", "always", "defaut", "default"]) { parts.push(ADDENDUM_SITES); }
     if board_subject(goal) || win_title.starts_with(crate::board::TITLE) {
         parts.push(ADDENDUM_BOARD);
